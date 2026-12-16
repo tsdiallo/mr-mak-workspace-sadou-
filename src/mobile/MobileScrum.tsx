@@ -9,12 +9,14 @@ import './scrum.css'
 
 type Status = 'backlog' | 'todo' | 'doing' | 'review' | 'done'
 type Chat = { id: string; activity?: string | null; attention?: boolean; status?: string; missing?: boolean }
-type Story = { id: string; title: string; points: number | null; sprintId: string | null; status: Status; chatId: string | null; chat: Chat | null; acceptance: string[] }
+type Review = { round: number; status: 'reviewing' | 'changes' | 'approved' | 'escalated' | 'error'; summary?: string; error?: string | null; criteria?: { criterion: string; met: boolean; evidence: string }[]; findings?: { severity: string; file: string; line: number | null; message: string }[] }
+type Story = { id: string; title: string; points: number | null; sprintId: string | null; status: Status; chatId: string | null; chat: Chat | null; acceptance: string[]; review?: Review }
 type Approval = { id: string; at: string; source: 'desktop' | 'phone'; device: string | null; chat: string; question: string; detail: string; answer: string }
 type Board = { sprints: { id: string; name: string; goal: string; end: string | null }[]; stories: Story[]; activeSprintId: string | null }
 
 const order: Status[] = ['todo', 'doing', 'review', 'done']
 const labels: Record<Status, string> = { backlog: 'Backlog', todo: 'To do', doing: 'In progress', review: 'Review', done: 'Done' }
+const reviewLabel = (review: Review) => review.status === 'reviewing' ? t('Review running · round {round}', { round: review.round }) : review.status === 'changes' ? t('Changes requested · round {round}', { round: review.round }) : review.status === 'approved' ? t('Approved · ready to merge') : review.status === 'escalated' ? t('Needs you after {round} rounds', { round: review.round }) : t('Review failed')
 const badge = (chat: Chat | null) => !chat || chat.missing ? null : chat.activity === 'waiting' || chat.attention ? ['waiting', 'Waiting for you'] : chat.activity === 'working' ? ['working', 'Agent working'] : ['idle', 'Agent idle']
 
 // The sprint on the phone: follow the cards, move them after review, start a
@@ -27,6 +29,7 @@ export default function MobileScrum({ active, onOpenChat }: { active: boolean; o
   const [busy, setBusy] = useState('')
   const [answering, setAnswering] = useState<{ chatId: string; prompt: TerminalPromptData | null; sending: boolean } | null>(null)
   const [history, setHistory] = useState<Approval[] | null>(null)
+  const [verdict, setVerdict] = useState<Story | null>(null)
   const openPrompt = (chatId: string) => void act(chatId, async () => {
     const { prompt } = await mobileApi<{ prompt: TerminalPromptData | null }>(`/sessions/${chatId}/prompt`)
     if (!prompt) throw new Error(t('No question is open in this chat any more.'))
@@ -65,11 +68,13 @@ export default function MobileScrum({ active, onOpenChat }: { active: boolean; o
         return <article key={story.id} className="mobile-scrum-card">
           <div><strong>{story.title}</strong>{story.points != null && <span className="mobile-scrum-points">{story.points}</span>}</div>
           {tag && <span className={`mobile-scrum-chat ${tag[0]}`}>{t(tag[1])}</span>}
+          {story.review && <button className={`mobile-scrum-review ${story.review.status}`} onClick={() => setVerdict(story)}>{reviewLabel(story.review)}</button>}
           <footer>
             {index > 0 && <button aria-label={`Move ${story.title} back`} disabled={busy === story.id} onClick={() => void act(story.id, () => mobileApi('/scrum/move', { id: story.id, status: order[index - 1] }))}>←</button>}
             {tag?.[0] === 'waiting' && story.chatId ? <button className="mobile-scrum-answer" disabled={busy === story.chatId} onClick={() => openPrompt(story.chatId!)}>{t('Answer')}</button>
               : story.chatId && !story.chat?.missing ? <button onClick={() => onOpenChat(story.chatId!)}>{t('Open chat')}</button>
               : story.status !== 'done' && agent && <button disabled={busy === story.id || !state.connected} onClick={() => void act(story.id, () => mobileApi('/scrum/start', { id: story.id, agent }))}>{t('Start')}</button>}
+            {story.review?.status === 'approved' && story.status === 'review' && <button className="mobile-scrum-merge" disabled={busy === story.id} onClick={() => void act(story.id, () => mobileApi('/scrum/move', { id: story.id, status: 'done' }))}>{t('Merged')}</button>}
             {index < order.length - 1 && <button aria-label={`Move ${story.title} forward`} disabled={busy === story.id} onClick={() => void act(story.id, () => mobileApi('/scrum/move', { id: story.id, status: order[index + 1] }))}>→</button>}
           </footer>
         </article> })}
@@ -78,6 +83,14 @@ export default function MobileScrum({ active, onOpenChat }: { active: boolean; o
     {answering?.prompt && <div className="mobile-modal-backdrop" onClick={() => !answering.sending && setAnswering(null)}><div className="mobile-modal mobile-scrum-doc" role="dialog" aria-label={t('Answer')} onClick={event => event.stopPropagation()}>
       <header><h2>{stories.find(item => item.chatId === answering.chatId)?.title || t('Answer')}</h2><button className="mobile-icon" aria-label={t('Close')} onClick={() => setAnswering(null)}><Icon name="close" /></button></header>
       <TerminalPrompt prompt={answering.prompt} answering={answering.sending} onAnswer={choice => void answer(choice)} onOpenTerminal={() => { const id = answering.chatId; setAnswering(null); onOpenChat(id) }} />
+    </div></div>}
+    {verdict?.review && <div className="mobile-modal-backdrop" onClick={() => setVerdict(null)}><div className="mobile-modal mobile-scrum-doc" role="dialog" aria-label={t('Review')} onClick={event => event.stopPropagation()}>
+      <header><h2>{verdict.title}</h2><button className="mobile-icon" aria-label={t('Close')} onClick={() => setVerdict(null)}><Icon name="close" /></button></header>
+      <span className={`mobile-scrum-review ${verdict.review.status}`}>{reviewLabel(verdict.review)}</span>
+      {verdict.review.error && <p className="mobile-error">{verdict.review.error}</p>}
+      {verdict.review.summary && <p className="mobile-scrum-summary">{verdict.review.summary}</p>}
+      {!!verdict.review.criteria?.length && <ul className="mobile-verdict">{verdict.review.criteria.map(item => <li key={item.criterion} className={item.met ? 'met' : 'unmet'}><strong>{item.met ? '✓' : '✗'} {item.criterion}</strong>{item.evidence && <small>{item.evidence}</small>}</li>)}</ul>}
+      {!!verdict.review.findings?.length && <ul className="mobile-verdict">{verdict.review.findings.map((item, index) => <li key={index}><strong>{item.severity} · {item.file}{item.line ? `:${item.line}` : ''}</strong><small>{item.message}</small></li>)}</ul>}
     </div></div>}
     {history && <div className="mobile-modal-backdrop" onClick={() => setHistory(null)}><div className="mobile-modal mobile-scrum-doc" role="dialog" aria-label={t('Approvals')} onClick={event => event.stopPropagation()}>
       <header><h2>{t('Approvals')}</h2><button className="mobile-icon" aria-label={t('Close')} onClick={() => setHistory(null)}><Icon name="close" /></button></header>

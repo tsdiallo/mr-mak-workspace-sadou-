@@ -48,6 +48,8 @@ const fr = {
   'One action for the next sprint': 'Une action pour le prochain sprint',
   '{value} h': '{value} h',
   '{value} days': '{value} jours',
+  'Review approved · ready to merge': 'Revue approuvée · prête à fusionner',
+  'Review: still changes after {round} rounds · needs you': 'Revue : encore des corrections après {round} tours · à vous',
 };
 export function translator(language) {
   return (text, values = {}) => {

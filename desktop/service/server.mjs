@@ -37,6 +37,7 @@ import { Handoffs } from './handoff.mjs';
 import { chatCommands } from './chat-commands.mjs';
 import { isThemePreference } from './appearance.mjs';
 import { Scrum } from './scrum.mjs';
+import { Reviews } from './review.mjs';
 import { Approvals } from './approvals.mjs';
 import { resolveLanguage } from './language.mjs';
 
@@ -183,6 +184,7 @@ export async function createService({ repo, uiDir, stateDir, token = secret(), n
   coordinator.on('error-detail', error => broadcast('service-error', { error }));
   const approvals = await new Approvals({ stateDir, sessions, changed: entry => broadcast('approval', { approval: entry }) }).init();
   const scrum = await new Scrum({ repo, sessions, approvals, language: () => resolveLanguage(settings.language), changed: board => { broadcast('scrum', { board }); mobile?.broadcast?.({ type: 'scrum' }); }, announce: value => mobile?.push.announce(value) }).init();
+  scrum.reviews = new Reviews({ scrum, sessions, repo, transcripts, available: agent => inventory().some(item => item.id === agent && item.available), announce: value => mobile?.push.announce(value) });
   sessions.on('session', session => { broadcast('session', { session }); integrations.publish('session', { event: session.status, session }).catch(() => {}); });
   sessions.on('screen-cleared', ({ id }) => broadcast('screen-cleared', { id }));
   sessions.on('service-error', error => broadcast('service-error', { error: publicError(error) }));
@@ -248,6 +250,7 @@ export async function createService({ repo, uiDir, stateDir, token = secret(), n
         if (method === 'GET' && url.pathname === '/api/approvals') return json(response, 200, approvals.list({ limit: url.searchParams.get('limit'), chatId: url.searchParams.get('chat') || undefined }));
         if (url.pathname.startsWith('/api/scrum')) {
           if (method === 'GET' && url.pathname === '/api/scrum') return json(response, 200, scrum.state());
+          if (method === 'GET' && url.pathname === '/api/scrum/projects') return json(response, 200, await recentProjects({ repo, sessions: sessions.list(), pinned: settings.pinnedProjects || [] }));
           if (method === 'GET' && url.pathname === '/api/scrum/daily') return json(response, 200, scrum.daily());
           if (method === 'POST' && url.pathname === '/api/scrum/daily') { const daily = await scrum.saveDaily(); broadcast('workspace-changed', {}); return json(response, 200, daily); }
           if (method === 'POST' && url.pathname === '/api/scrum/stories') return json(response, 200, await scrum.saveStory(data));
@@ -259,6 +262,7 @@ export async function createService({ repo, uiDir, stateDir, token = secret(), n
           }
           if (method === 'POST' && url.pathname === '/api/scrum/sprints') return json(response, 200, await scrum.saveSprint(data));
           if (method === 'POST' && url.pathname === '/api/scrum/done') return json(response, 200, await scrum.setDone(data.items));
+          if (method === 'POST' && url.pathname === '/api/scrum/review') return json(response, 201, await scrum.reviews.start(data.id, { agent: ['claude', 'codex'].includes(data.agent) ? data.agent : undefined }));
           if (method === 'POST' && url.pathname === '/api/scrum/settings') return json(response, 200, await scrum.setSettings(data));
           if (method === 'GET' && url.pathname === '/api/scrum/retro') return json(response, 200, scrum.retro(url.searchParams.get('sprint')));
           if (method === 'POST' && url.pathname === '/api/scrum/retro') return json(response, 200, await scrum.saveRetro(data.sprintId));

@@ -9,6 +9,7 @@ Everything is a plain file, so people and agents read the same state.
 | `scrum/stories/<date>-<title>-<id>.md` | The brief a story chat starts from |
 | `scrum/daily/<date>.md` | One daily summary per day |
 | `scrum/retro/<date>-<sprint>.md` | The retro written when a sprint closes |
+| `scrum/reviews/<story>/round-<n>.{diff,md,json}` | The diff, brief and verdict of each review round |
 
 ## Flow
 
@@ -56,3 +57,27 @@ and its options open on the card, without opening the chat.
 
 Settings → Appearance → Language: Automatic (system), Français or English. The
 choice also sets the language of the daily, the retro and phone notifications.
+
+## Merge request review
+
+1. A story chat works on its own branch, `story/<title>-<id>`, created from the
+   base branch (Settings at the bottom of the board, `main` by default). It
+   commits there and never merges. A story can name another project folder;
+   its chats run there and the review files stay in this workspace.
+2. When the story reaches Review, Mr. Mak computes the diff of the branch
+   against its base itself (or, without a branch, the uncommitted changes) and
+   opens an independent reviewer chat: the other agent by default (Codex
+   reviews Claude, and the reverse). The reviewer follows the `mr-review`
+   skill and writes a JSON verdict: each acceptance criterion with evidence,
+   findings graded blocker / major / minor, and out-of-scope files.
+3. An approval with an unmet or unassessed criterion or a blocker becomes
+   "changes". Changes send the story back to In progress and paste the
+   findings into the developer chat; its next finished turn starts the next
+   round. After 3 rounds of changes the story waits for the person.
+4. An approved story stays in Review with "Approved · ready to merge". The
+   person merges (or lets a connector merge the MR) and presses **Merged**,
+   which moves it to Done. Reviewers may comment on a GitHub or GitLab merge
+   request through a connector, never approve or merge it.
+
+Turn automatic reviews off at the bottom of the board to start them by hand
+with **Review** on a card.

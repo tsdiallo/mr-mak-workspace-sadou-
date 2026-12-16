@@ -3,6 +3,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { readJson, saveJson } from './util.mjs';
 import { translator } from './language.mjs';
+import { branchFor } from './review.mjs';
 
 // A Scrum board for agent work, kept as plain files in the workspace so agents
 // and people read the same thing: scrum/board.json, one Markdown brief per
@@ -44,10 +45,10 @@ export class Scrum {
   }
   async init() {
     const saved = await readJson(this.file, null);
-    this.board = { version: 1, sprints: [], stories: [], definitionOfDone: DEFAULT_DONE, settings: { dailyTime: '09:00' }, lastDaily: null, ...(saved || {}) };
-    this.board.settings = { dailyTime: '09:00', ...this.board.settings };
+    this.board = { version: 1, sprints: [], stories: [], definitionOfDone: DEFAULT_DONE, settings: { dailyTime: '09:00', autoReview: true, baseBranch: 'main' }, lastDaily: null, ...(saved || {}) };
+    this.board.settings = { dailyTime: '09:00', autoReview: true, baseBranch: 'main', ...this.board.settings };
     // A finished turn in a story's chat hands the story to review.
-    this.sessions.on?.('session', session => { void this.finished(session).catch(() => {}); });
+    this.sessions.on?.('session', session => { void this.finished(session).catch(() => {}); void this.reviews?.finished(session).catch(() => {}); });
     // The daily writes itself once a day at the chosen time, while the app runs.
     this.timer = setInterval(() => { void this.tick().catch(() => {}); }, 60000); this.timer.unref?.();
     return this;
@@ -82,6 +83,8 @@ export class Scrum {
     if (!STATUSES.includes(status)) fail('Unknown status.');
     // A story in a sprint is never in the backlog column; one outside a sprint always is.
     if (!sprintId) status = 'backlog'; else if (status === 'backlog') status = 'todo';
+    const cwd = data.cwd === undefined ? existing?.cwd ?? null : data.cwd || null;
+    if (cwd !== null && (typeof cwd !== 'string' || !path.isAbsolute(cwd) || cwd.length > 500)) fail('Choose a project folder.');
     const points = data.points === undefined ? existing?.points ?? null : data.points === null || data.points === '' ? null : Number(data.points);
     if (points !== null && (!Number.isInteger(points) || points < 0 || points > 100)) fail('Points are a whole number from 0 to 100.');
     const story = {
@@ -89,7 +92,7 @@ export class Scrum {
       title,
       description: data.description === undefined ? existing?.description || '' : text(data.description, 4000, 'Description'),
       acceptance: data.acceptance === undefined ? existing?.acceptance || [] : list(data.acceptance, 'Acceptance criteria'),
-      points, sprintId, status, updatedAt: at,
+      points, sprintId, status, cwd, updatedAt: at,
     };
     story.doneAt = status === 'done' ? existing?.doneAt || at : null;
     if (status === 'doing' && !story.startedAt) story.startedAt = at;
@@ -138,6 +141,11 @@ export class Scrum {
       if (data.dailyTime !== null && (typeof data.dailyTime !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(data.dailyTime))) fail('The daily time uses HH:MM, or null to turn it off.');
       this.board.settings.dailyTime = data.dailyTime;
     }
+    if (data.autoReview !== undefined) this.board.settings.autoReview = data.autoReview === true;
+    if (data.baseBranch !== undefined) {
+      if (typeof data.baseBranch !== 'string' || !/^[A-Za-z0-9._/-]{1,100}$/.test(data.baseBranch) || data.baseBranch.startsWith('-')) fail('The base branch uses letters, digits, . _ / and -.');
+      this.board.settings.baseBranch = data.baseBranch;
+    }
     await this.save(); return this.board.settings;
   }
   async setDone(items) { this.board.definitionOfDone = list(items, 'Definition of Done'); await this.save(); return this.board.definitionOfDone; }
@@ -146,6 +154,7 @@ export class Scrum {
     const lines = [`# ${story.title}`, '', story.description || '_No description._', '', '## Acceptance criteria', '',
       ...(story.acceptance.length ? story.acceptance.map(item => `- [ ] ${item}`) : ['- _None written yet: propose some before starting._']),
       '', '## Definition of Done', '', ...this.board.definitionOfDone.map(item => `- ${item}`),
+      '', '## Branch', '', `Work on the branch \`${story.branch || branchFor(story)}\`, created from \`${story.base || this.board.settings.baseBranch || 'main'}\` if it does not exist. Commit your work there and do not merge it: an independent reviewer reads the branch diff against its acceptance criteria, then the person merges. If a GitHub or GitLab connector is available, you may open a draft merge request.`,
       '', '## When you finish', '', 'Reply with a short summary: what changed, how each criterion is met, and anything left open.', ''];
     return lines.join('\n');
   }
@@ -154,14 +163,17 @@ export class Scrum {
     const story = this.story(id);
     if (story.chatId && !this.chat(story.chatId)?.missing) fail('This story already has a chat. Open it from the card.', 409);
     if (!['claude', 'codex'].includes(agent)) fail('Start a story with Claude or Codex.');
+    story.branch ||= branchFor(story); story.base ||= this.board.settings.baseBranch || 'main';
     const file = `scrum/stories/${local(this.now())}-${slug(story.title)}-${story.id.slice(0, 8)}.md`;
     await mkdir(path.join(this.repo, 'scrum/stories'), { recursive: true });
     await writeFile(path.join(this.repo, file), this.brief(story));
+    const elsewhere = story.cwd && path.resolve(story.cwd) !== path.resolve(this.repo);
+    const brief = elsewhere ? path.join(this.repo, file) : file;
     const session = await this.sessions.create({
-      agent, effort, bypass: bypass === true, name: story.title.slice(0, 60),
-      initialPrompt: `Work on the user story in \`${file}\`. Read it first, meet its acceptance criteria and Definition of Done, then reply with the summary it asks for.`,
+      agent, effort, bypass: bypass === true, name: story.title.slice(0, 60), cwd: story.cwd || undefined, readDir: elsewhere ? this.repo : undefined,
+      initialPrompt: `Work on the user story in \`${brief}\`. Read it first, meet its acceptance criteria and Definition of Done, then reply with the summary it asks for.`,
     });
-    Object.assign(story, { chatId: session.id, brief: file, status: story.sprintId ? 'doing' : 'backlog', startedAt: story.startedAt || this.now().toISOString(), startedTurns: session.completionVersion || 0, updatedAt: this.now().toISOString() });
+    Object.assign(story, { branch: story.branch || branchFor(story), base: story.base || this.board.settings.baseBranch || 'main', chatId: session.id, brief: file, status: story.sprintId ? 'doing' : 'backlog', startedAt: story.startedAt || this.now().toISOString(), startedTurns: session.completionVersion || 0, updatedAt: this.now().toISOString() });
     await this.save();
     return { story: this.state().stories.find(item => item.id === id), session };
   }
@@ -171,6 +183,11 @@ export class Scrum {
     if ((session.completionVersion || 0) <= (story.startedTurns || 0)) return;
     story.status = 'review'; story.updatedAt = this.now().toISOString();
     await this.save();
+    // An independent reviewer reads the branch as soon as the developer hands it over.
+    if (this.reviews && this.board.settings.autoReview !== false) {
+      try { await this.reviews.start(story.id); }
+      catch (error) { story.review = { ...(story.review || {}), status: 'error', error: error.message }; await this.save(); }
+    }
   }
 
   // The daily: what moved since yesterday, what is in progress, what waits for the person.

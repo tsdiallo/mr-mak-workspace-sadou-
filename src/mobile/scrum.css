@@ -36,3 +36,16 @@
 .mobile-approvals small { font-size: 11px; color: var(--m-muted); white-space: nowrap; }
 .mobile-approvals p { margin: 0; font-size: 12px; color: #c1b2c9; line-height: 1.45; }
 .mobile-approvals code { font-size: 11px; color: var(--m-muted); overflow-wrap: anywhere; }
+.mobile-scrum-review { justify-self: start; border: 0; border-radius: 9px; padding: 4px 9px; font-size: 12px; background: #2a2731; color: var(--m-muted); }
+.mobile-scrum-review.reviewing { color: #8fc7ff; background: #8fc7ff1c; }
+.mobile-scrum-review.changes, .mobile-scrum-review.error { color: #f0b46a; background: #f0b46a1c; }
+.mobile-scrum-review.approved { color: #7fd39a; background: #7fd39a1c; }
+.mobile-scrum-review.escalated { color: var(--m-accent); background: color-mix(in srgb, var(--m-accent) 16%, transparent); }
+.mobile-scrum-card footer button.mobile-scrum-merge { border-color: #7fd39a88; color: #7fd39a; font-weight: 600; }
+.mobile-scrum-summary { margin: 0; font-size: 14px; line-height: 1.5; color: #c1b2c9; }
+.mobile-verdict { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.mobile-verdict li { display: grid; gap: 3px; padding: 9px 11px; border-radius: 10px; background: var(--m-panel); }
+.mobile-verdict li strong { font-size: 13px; color: var(--m-text); }
+.mobile-verdict li.met strong { color: #7fd39a; } .mobile-verdict li.unmet strong { color: #f0b46a; }
+.mobile-verdict small { font-size: 12px; color: var(--m-muted); overflow-wrap: anywhere; }
+.mobile-scrum-card footer { flex-wrap: wrap; } .mobile-scrum-card footer .mobile-scrum-merge { flex-basis: 100%; }
