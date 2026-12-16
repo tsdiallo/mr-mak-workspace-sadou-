@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Icon } from '../desktop/Icons'
 import './terminal-prompt.css'
+import { t } from '../i18n'
 
 // A numbered menu or slider the agent drew in its terminal. A multiple choice
 // also lists its checked boxes, the box that needs typing and its button; a
@@ -26,10 +27,10 @@ export default function TerminalPrompt({ prompt, answering, onAnswer, onOpenTerm
       : <div className="conversation-prompt-options">{prompt.options.map((option, index) => index === prompt.input && writing
         ? <form key={index} className="conversation-prompt-own" onSubmit={event => { event.preventDefault(); sendOwn() }}>
           <span>{index + 1}</span>
-          <input autoFocus value={writing.text} maxLength={2000} disabled={answering} placeholder="Your answer" aria-label="Your answer" onChange={event => setOwn({ id: prompt.id, text: event.target.value })} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setOwn(null) } }} />
-          <button type="submit" disabled={answering || !writing.text.trim()}>Send answer</button>
+          <input autoFocus value={writing.text} maxLength={2000} disabled={answering} placeholder={t('Your answer')} aria-label="Your answer" onChange={event => setOwn({ id: prompt.id, text: event.target.value })} onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); setOwn(null) } }} />
+          <button type="submit" disabled={answering || !writing.text.trim()}>{t('Send answer')}</button>
         </form>
         : <button type="button" key={index} disabled={answering} className={index === prompt.selected ? 'selected' : ''} onClick={() => index === prompt.input ? setOwn({ id: prompt.id, text: '' }) : onAnswer(index)}><span>{index + 1}</span>{option}</button>)}</div>}
-    <footer>{prompt.kind === 'multiple' && <button type="button" className="conversation-prompt-submit" disabled={answering} onClick={() => onAnswer({ checked: chosen })}>{prompt.submit}{chosen.length ? ` · ${chosen.length}` : ''}</button>}<button type="button" disabled={answering} onClick={() => onAnswer('cancel')}>Esc · cancel</button><button type="button" onClick={onOpenTerminal}><Icon name="terminal" size={13} />Open terminal</button></footer>
+    <footer>{prompt.kind === 'multiple' && <button type="button" className="conversation-prompt-submit" disabled={answering} onClick={() => onAnswer({ checked: chosen })}>{prompt.submit}{chosen.length ? ` · ${chosen.length}` : ''}</button>}<button type="button" disabled={answering} onClick={() => onAnswer('cancel')}>{t('Esc · cancel')}</button><button type="button" onClick={onOpenTerminal}><Icon name="terminal" size={13} />{t('Open terminal')}</button></footer>
   </section>
 }

@@ -126,3 +126,17 @@ test('the daily writes itself once a day after the chosen time and tells the pho
   await scrum.setSettings({ dailyTime: null }); clock = local(33, 0); assert.equal(await scrum.tick(), null, 'turned off');
   await assert.rejects(scrum.setSettings({ dailyTime: '25:00' }), /HH:MM/);
 });
+
+test('the daily and the retro are written in French when French is chosen', async () => {
+  const repo = await mkdtemp(path.join(os.tmpdir(), 'mrmak-scrum-fr-'));
+  const sessions = new EventEmitter(); sessions.get = () => { throw new Error('none'); };
+  const approvals = { summary: () => ({ total: 2, phone: 1, refused: 0 }) };
+  const scrum = await new Scrum({ repo, sessions, approvals, language: () => 'fr', now: () => new Date('2026-12-17T09:00:00Z') }).init(); scrum.close();
+  const sprint = await scrum.saveSprint({ name: 'Sprint 4', goal: 'Piloter', status: 'active' });
+  await scrum.saveStory({ title: 'Traduire', sprintId: sprint.id, points: 3 });
+  const daily = scrum.daily().markdown;
+  assert.match(daily, /Avancement : 0 \/ 3 points terminés\./);
+  assert.match(daily, /## Terminé depuis hier\n\n_Rien de terminé ces dernières 24 heures\._/);
+  assert.match(daily, /Réponses : 2 · depuis le téléphone : 1 · refusées ou annulées : 0/);
+  assert.match(scrum.retro(sprint.id).markdown, /# Rétro · Sprint 4\n\n\*\*Objectif :\*\* Piloter/);
+});

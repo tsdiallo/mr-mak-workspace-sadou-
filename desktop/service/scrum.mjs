@@ -2,6 +2,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { readJson, saveJson } from './util.mjs';
+import { translator } from './language.mjs';
 
 // A Scrum board for agent work, kept as plain files in the workspace so agents
 // and people read the same thing: scrum/board.json, one Markdown brief per
@@ -36,8 +37,8 @@ const slug = value => value.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/
 const local = date => new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 
 export class Scrum {
-  constructor({ repo, sessions, changed = () => {}, announce = async () => {}, now = () => new Date() }) {
-    Object.assign(this, { repo, sessions, changed, announce, now });
+  constructor({ repo, sessions, approvals = null, changed = () => {}, announce = async () => {}, now = () => new Date(), language = () => 'en' }) {
+    Object.assign(this, { repo, sessions, approvals, changed, announce, now, language });
     this.file = path.join(repo, 'scrum/board.json');
     this.saves = Promise.resolve();
   }
@@ -177,24 +178,27 @@ export class Scrum {
     const now = this.now(), since = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
     const sprint = this.board.sprints.find(item => item.status === 'active');
     const stories = this.state().stories.filter(item => !sprint || item.sprintId === sprint.id);
-    const line = item => `- ${item.title}${item.points != null ? ` (${item.points} pts)` : ''}${item.chat && !item.chat.missing ? ` — chat: ${item.chat.name}` : ''}`;
+    const T = translator(this.language());
+    const line = item => `- ${item.title}${item.points != null ? ` (${item.points} pts)` : ''}${item.chat && !item.chat.missing ? T(' — chat: {name}', { name: item.chat.name }) : ''}`;
     const done = stories.filter(item => item.status === 'done' && item.doneAt >= since);
     const doing = stories.filter(item => item.status === 'doing');
     const review = stories.filter(item => item.status === 'review');
     const blocked = stories.filter(item => item.chat?.activity === 'waiting' || item.chat?.attention);
     const points = stories.reduce((sum, item) => sum + (item.points || 0), 0);
     const burned = stories.filter(item => item.status === 'done').reduce((sum, item) => sum + (item.points || 0), 0);
-    const section = (title, items, empty) => [`## ${title}`, '', ...(items.length ? items.map(line) : [`_${empty}_`]), ''];
+    const approvals = this.approvals?.summary(since) || null;
+    const section = (title, items, empty) => [`## ${T(title)}`, '', ...(items.length ? items.map(line) : [`_${T(empty)}_`]), ''];
     const markdown = [
-      `# Daily · ${local(now)}`, '',
-      sprint ? `**${sprint.name}**${sprint.goal ? ` — ${sprint.goal}` : ''}${sprint.end ? ` · ends ${sprint.end}` : ''}` : '_No active sprint: showing every story._', '',
-      `Progress: ${burned} / ${points} points done.`, '',
+      `# ${T('Daily · {date}', { date: local(now) })}`, '',
+      sprint ? `**${sprint.name}**${sprint.goal ? ` — ${sprint.goal}` : ''}${sprint.end ? T(' · ends {date}', { date: sprint.end }) : ''}` : T('_No active sprint: showing every story._'), '',
+      T('Progress: {done} / {total} points done.', { done: burned, total: points }), '',
       ...section('Done since yesterday', done, 'Nothing finished in the last 24 hours.'),
       ...section('In progress', doing, 'Nothing in progress.'),
       ...section('Ready for review', review, 'Nothing waiting for review.'),
       ...section('Blocked · waiting for you', blocked, 'No chat is waiting for you.'),
+      ...(approvals ? [`## ${T('Approvals in the last 24 hours')}`, '', approvals.total ? T('{total} answered · {phone} from the phone · {refused} refused or cancelled', approvals) : T('_No question answered through Mr. Mak._'), ''] : []),
     ].join('\n');
-    return { date: local(now), markdown, counts: { done: done.length, doing: doing.length, review: review.length, blocked: blocked.length }, points: { total: points, done: burned } };
+    return { date: local(now), markdown, counts: { done: done.length, doing: doing.length, review: review.length, blocked: blocked.length }, points: { total: points, done: burned }, approvals };
   }
   async saveDaily() {
     const daily = this.daily(), file = `scrum/daily/${daily.date}.md`;
@@ -214,22 +218,23 @@ export class Scrum {
     const cycles = done.filter(item => item.startedAt && item.doneAt).map(item => (Date.parse(item.doneAt) - Date.parse(item.startedAt)) / 3600000);
     const cycle = cycles.length ? cycles.reduce((a, b) => a + b, 0) / cycles.length : null;
     const reworked = stories.filter(item => item.reworks);
-    const hours = value => value < 48 ? `${Math.round(value)} h` : `${(value / 24).toFixed(1)} days`;
+    const T = translator(this.language());
+    const hours = value => value < 48 ? T('{value} h', { value: Math.round(value) }) : T('{value} days', { value: (value / 24).toFixed(1) });
     const history = this.board.sprints.filter(item => item.status === 'closed' && item.id !== sprint.id && item.velocity != null).slice(-5);
     const line = item => `- ${item.title}${item.points != null ? ` (${item.points} pts)` : ''}`;
     const markdown = [
-      `# Retro · ${sprint.name}`, '',
-      sprint.goal ? `**Goal:** ${sprint.goal}` : '_No sprint goal was set._', '',
-      `${sprint.start || '…'} → ${sprint.end || '…'} · ${points.done} / ${points.total} points delivered${points.total ? ` (${Math.round(points.done / points.total * 100)} %)` : ''}`, '',
-      '## Delivered', '', ...(done.length ? done.map(line) : ['_Nothing reached Done._']), '',
-      '## Not finished · back to the backlog', '', ...(open.length ? open.map(line) : ['_Everything planned was delivered._']), '',
-      '## Signals', '',
-      `- Average cycle time: ${cycle == null ? 'not measured' : hours(cycle)}`,
-      `- Stories sent back from review: ${reworked.length}${reworked.length ? ` (${reworked.map(item => item.title).join(', ')})` : ''}`,
-      `- Velocity: ${points.done} points${history.length ? ` · previous sprints: ${history.map(item => `${item.name} ${item.velocity}`).join(', ')}` : ''}`, '',
-      '## What went well', '', '- ', '',
-      '## What to improve', '', '- ', '',
-      '## One action for the next sprint', '', '- ', '',
+      `# ${T('Retro · {name}', { name: sprint.name })}`, '',
+      sprint.goal ? T('**Goal:** {goal}', { goal: sprint.goal }) : T('_No sprint goal was set._'), '',
+      `${sprint.start || '…'} → ${sprint.end || '…'} · ${T('{done} / {total} points delivered', points)}${points.total ? ` (${Math.round(points.done / points.total * 100)} %)` : ''}`, '',
+      `## ${T('Delivered')}`, '', ...(done.length ? done.map(line) : [T('_Nothing reached Done._')]), '',
+      `## ${T('Not finished · back to the backlog')}`, '', ...(open.length ? open.map(line) : [T('_Everything planned was delivered._')]), '',
+      `## ${T('Signals')}`, '',
+      T('- Average cycle time: {value}', { value: cycle == null ? T('not measured') : hours(cycle) }),
+      `${T('- Stories sent back from review: {count}', { count: reworked.length })}${reworked.length ? ` (${reworked.map(item => item.title).join(', ')})` : ''}`,
+      `${T('- Velocity: {points} points', { points: points.done })}${history.length ? T(' · previous sprints: {list}', { list: history.map(item => `${item.name} ${item.velocity}`).join(', ') }) : ''}`, '',
+      `## ${T('What went well')}`, '', '- ', '',
+      `## ${T('What to improve')}`, '', '- ', '',
+      `## ${T('One action for the next sprint')}`, '', '- ', '',
     ].join('\n');
     return { sprint: sprint.id, markdown, points, cycleHours: cycle, reworked: reworked.length, delivered: done.length, unfinished: open.length };
   }
@@ -249,7 +254,8 @@ export class Scrum {
     const daily = await this.saveDaily();
     await this.save();
     const { done, doing, blocked } = daily.counts;
-    await this.announce({ title: 'Daily', body: `${done} done · ${doing} in progress${blocked ? ` · ${blocked} waiting for you` : ''}`, view: 'scrum' });
+    const T = translator(this.language());
+    await this.announce({ title: T('Daily'), body: `${T('{done} done · {doing} in progress', { done, doing })}${blocked ? T(' · {blocked} waiting for you', { blocked }) : ''}`, view: 'scrum' });
     return daily;
   }
 }

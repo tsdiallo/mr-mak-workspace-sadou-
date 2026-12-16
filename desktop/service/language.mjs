@@ -1,0 +1,58 @@
+// The language of text the service writes itself: the daily, the retro and
+// phone notifications. 'auto' follows MRMAK_LANGUAGE, then the system locale.
+export function resolveLanguage(setting) {
+  if (setting === 'fr' || setting === 'en') return setting;
+  const env = process.env.MRMAK_LANGUAGE;
+  if (env === 'fr' || env === 'en') return env;
+  return /^fr\b/i.test(Intl.DateTimeFormat().resolvedOptions().locale || '') ? 'fr' : 'en';
+}
+
+const fr = {
+  'Waiting for you': 'Vous attend',
+  'Finished · your turn': 'Terminé · à vous',
+  'Daily': 'Daily',
+  '{done} done · {doing} in progress': '{done} fait · {doing} en cours',
+  ' · {blocked} waiting for you': ' · {blocked} vous attend',
+  'Daily · {date}': 'Daily · {date}',
+  '_No active sprint: showing every story._': '_Aucun sprint actif : toutes les stories sont affichées._',
+  ' — chat: {name}': ' — conversation : {name}',
+  ' · ends {date}': ' · fin le {date}',
+  'Progress: {done} / {total} points done.': 'Avancement : {done} / {total} points terminés.',
+  'Done since yesterday': 'Terminé depuis hier',
+  'Nothing finished in the last 24 hours.': 'Rien de terminé ces dernières 24 heures.',
+  'In progress': 'En cours',
+  'Nothing in progress.': 'Rien en cours.',
+  'Ready for review': 'Prêt pour la revue',
+  'Nothing waiting for review.': 'Rien en attente de revue.',
+  'Blocked · waiting for you': 'Bloqué · vous attend',
+  'No chat is waiting for you.': 'Aucune conversation ne vous attend.',
+  'Approvals in the last 24 hours': 'Validations des dernières 24 heures',
+  '{total} answered · {phone} from the phone · {refused} refused or cancelled': 'Réponses : {total} · depuis le téléphone : {phone} · refusées ou annulées : {refused}',
+  '_No question answered through Mr. Mak._': '_Aucune question répondue via Mr. Mak._',
+  'Retro · {name}': 'Rétro · {name}',
+  '**Goal:** {goal}': '**Objectif :** {goal}',
+  '_No sprint goal was set._': "_Aucun objectif de sprint n'a été fixé._",
+  '{done} / {total} points delivered': '{done} / {total} points livrés',
+  'Delivered': 'Livré',
+  '_Nothing reached Done._': '_Rien n’est arrivé à Terminé._',
+  'Not finished · back to the backlog': 'Non terminé · retour au backlog',
+  '_Everything planned was delivered._': '_Tout ce qui était prévu a été livré._',
+  'Signals': 'Signaux',
+  '- Average cycle time: {value}': '- Temps de cycle moyen : {value}',
+  'not measured': 'non mesuré',
+  '- Stories sent back from review: {count}': '- Stories renvoyées depuis la revue : {count}',
+  '- Velocity: {points} points': '- Vélocité : {points} points',
+  ' · previous sprints: {list}': ' · sprints précédents : {list}',
+  'What went well': 'Ce qui a bien marché',
+  'What to improve': 'Ce qu’on améliore',
+  'One action for the next sprint': 'Une action pour le prochain sprint',
+  '{value} h': '{value} h',
+  '{value} days': '{value} jours',
+};
+export function translator(language) {
+  return (text, values = {}) => {
+    let out = language === 'fr' ? fr[text] ?? text : text;
+    for (const [name, value] of Object.entries(values)) out = out.replaceAll(`{${name}}`, String(value));
+    return out;
+  };
+}

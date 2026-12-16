@@ -7,6 +7,9 @@ import MarkdownDocument from '../components/MarkdownDocument'
 import WorkspaceSettings from './WorkspaceSettings'
 import McpPanel from './McpPanel'
 import ScrumPanel from './ScrumPanel'
+import { t } from '../i18n'
+
+const railLabels = { scrum: 'Scrum', files: 'Files', skills: 'Skills', mcp: 'MCP', settings: 'Settings' } as const
 import { ZoomImage } from '../components/ImagePreview'
 import ReportFrame, { REPORT_SANDBOX } from '../components/ReportFrame'
 import { fileManager, isMac, trashName } from './platform'
@@ -301,6 +304,6 @@ export default function FilesRail() {
       <div className="file-transfer-status" aria-live="polite">{error && <p className="desk-error-inline">{error}</p>}{status && <p>{status}</p>}<small title={destination}>{copying ? 'Transferring files…' : `Drag to move · ${isMac ? '⌘⌫' : 'Delete'} to ${trashName}`}</small></div>
       <footer><button onClick={() => navigate(repo)}>MR-MAK root</button></footer>
     </div>}
-    <div className="files-rail">{(['scrum', 'files', 'skills', 'mcp', 'settings'] as const).map(name => <button key={name} className={`rail-tool ${open && panel === name ? 'active' : ''}`} onClick={() => showPanel(name)} title={name === 'mcp' ? 'MCP' : name[0].toUpperCase() + name.slice(1)} aria-label={`Toggle ${name}`} aria-pressed={open && panel === name}><Icon name={name === 'files' ? 'folder' : name === 'scrum' ? 'board' : name} size={18} /><span>{name === 'mcp' ? 'MCP' : name}</span></button>)}<button className="rail-tool" title="Workspace help" aria-label="Open Workspace help" onClick={() => api<Preview>('/preview?path=workspace%2F_shared%2Fhelp.md').then(setPreview).catch(reportError)}><Icon name="help" size={18} /><span>Help</span></button><div className="rail-spacer" /><button className="desk-icon" title="Show Chats" onClick={() => windowAction('chats')}><Icon name="chats" size={18} /></button></div>
+    <div className="files-rail">{(['scrum', 'files', 'skills', 'mcp', 'settings'] as const).map(name => <button key={name} className={`rail-tool ${open && panel === name ? 'active' : ''}`} onClick={() => showPanel(name)} title={t(railLabels[name])} aria-label={`Toggle ${name}`} aria-pressed={open && panel === name}><Icon name={name === 'files' ? 'folder' : name === 'scrum' ? 'board' : name} size={18} /><span>{t(railLabels[name])}</span></button>)}<button className="rail-tool" title={t('Workspace help')} aria-label="Open Workspace help" onClick={() => api<Preview>('/preview?path=workspace%2F_shared%2Fhelp.md').then(setPreview).catch(reportError)}><Icon name="help" size={18} /><span>{t('Help')}</span></button><div className="rail-spacer" /><button className="desk-icon" title="Show Chats" onClick={() => windowAction('chats')}><Icon name="chats" size={18} /></button></div>
   </aside>
 }

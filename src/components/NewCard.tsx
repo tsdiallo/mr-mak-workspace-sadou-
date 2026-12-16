@@ -5,6 +5,7 @@ import { entityHash } from '../lib/route'
 import type { WorkspaceEntity } from '../types'
 import type { CardTemplate } from '../../desktop/service/card-schema.mjs'
 import '../styles/editable-cards.css'
+import { t } from '../i18n'
 
 function NewCardDialog({ onClose }: { onClose: () => void }) {
   const dialog = useRef<HTMLDialogElement>(null)
@@ -33,5 +34,5 @@ function NewCardDialog({ onClose }: { onClose: () => void }) {
 export default function NewCard() {
   const [open, setOpen] = useState(false)
   const button = useRef<HTMLButtonElement>(null)
-  return <><button ref={button} className="new-card-button" onClick={() => setOpen(true)}>+ New card</button>{open && <NewCardDialog onClose={() => { setOpen(false); button.current?.focus() }} />}</>
+  return <><button ref={button} className="new-card-button" onClick={() => setOpen(true)}>+ {t('New card')}</button>{open && <NewCardDialog onClose={() => { setOpen(false); button.current?.focus() }} />}</>
 }

@@ -40,3 +40,19 @@ Planning, editing stories and closing sprints stay on the computer.
 - Finish with a short summary: what changed, how each criterion is met, and
   anything left open. Do not edit `scrum/board.json` yourself; the person moves
   the card after review.
+
+## Approvals
+
+Every answer given to an agent's question through Mr. Mak's buttons, on the
+computer or the phone, is recorded with the time, the device, the chat, the
+question, the command and the option chosen (state folder, `approvals.json`,
+outside Git). **Approvals** in the Scrum panel and on the phone's Sprint view
+lists them; the daily counts the last 24 hours. Keys typed straight into a
+terminal are not seen, and a free-text answer is logged without its text.
+On the phone, a story whose chat waits for you shows **Answer**: the question
+and its options open on the card, without opening the chat.
+
+## Language
+
+Settings → Appearance → Language: Automatic (system), Français or English. The
+choice also sets the language of the daily, the retro and phone notifications.

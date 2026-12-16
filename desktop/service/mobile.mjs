@@ -18,6 +18,7 @@ import { MobileReports } from './mobile-reports.mjs';
 import { MobileDictation } from './mobile-dictation.mjs';
 import { answerPrompt, readPrompt } from './terminal-prompt.mjs';
 import { MobilePush } from './mobile-push.mjs';
+import { resolveLanguage } from './language.mjs';
 
 const digest = value => createHash('sha256').update(value).digest('hex');
 const fail = (message, status = 400) => { throw Object.assign(new Error(message), { status }); };
@@ -29,8 +30,8 @@ const DEVICE_IDLE_TTL = 30 * 24 * 60 * 60 * 1000;
 const send = (ws, value) => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(value)); };
 
 export class MobileGateway {
-  constructor({ repo, uiDir, stateDir, sessions, attachments, settings, changed, closeChat, scrum = null, transport = new TailscaleTransport(), dictation = new MobileDictation(repo), chooseDictation, readAloud = new LocalReadAloud(repo), transcripts = new ConversationTranscripts(), sendPush }) {
-    Object.assign(this, { repo, uiDir, sessions, attachments, settings, changed, closeChat, transport, scrum });
+  constructor({ repo, uiDir, stateDir, sessions, attachments, settings, changed, closeChat, scrum = null, approvals = null, transport = new TailscaleTransport(), dictation = new MobileDictation(repo), chooseDictation, readAloud = new LocalReadAloud(repo), transcripts = new ConversationTranscripts(), sendPush }) {
+    Object.assign(this, { repo, uiDir, sessions, attachments, settings, changed, closeChat, transport, scrum, approvals });
     this.file = path.join(stateDir, 'mobile-access.json');
     this.saves = Promise.resolve(); this.pending = new Map(); this.clients = new Set(); this.inflight = new Map(); this.uploads = new Map(); this.queues = new Map();
     this.transcripts = transcripts; this.conversationMedia = new ConversationMedia(); this.active = false; this.error = ''; this.origin = ''; this.rates = new Map();
@@ -313,7 +314,7 @@ export class MobileGateway {
         const cover = /^\/mobile\/api\/reports\/([^/]+)\/cover$/.exec(route);
         if (cover && ['GET', 'HEAD'].includes(method)) return await this.reports.serveCover(request, response, cover[1]);
         if (method === 'POST' && route === '/mobile/api/reports/open') return json(response, 200, await this.reports.open(device, data));
-        if (method === 'GET' && route === '/mobile/api/bootstrap') return json(response, 200, { sessions: this.list(), agents: inventory().filter(item => item.id !== 'shell'), device: { id: device.id, name: device.name }, defaultAgent: this.settings().defaultAgent, defaultBypass: this.settings().mobileBypass === true, dictation: await this.dictation.status(), mutedChats: this.push.muted() });
+        if (method === 'GET' && route === '/mobile/api/bootstrap') return json(response, 200, { sessions: this.list(), agents: inventory().filter(item => item.id !== 'shell'), device: { id: device.id, name: device.name }, defaultAgent: this.settings().defaultAgent, defaultBypass: this.settings().mobileBypass === true, language: resolveLanguage(this.settings().language), dictation: await this.dictation.status(), mutedChats: this.push.muted() });
         if (method === 'POST' && route === '/mobile/api/disconnect') { await this.revoke(device.id); response.setHeader('Set-Cookie', this.cookie('', true)); return json(response, 200, { disconnected: true }); }
         if (method === 'POST' && route === '/mobile/api/images') {
           if (this.uploads.size >= 150) fail('Too many pending images. Try again later.', 429);
@@ -323,6 +324,7 @@ export class MobileGateway {
           const id = randomUUID(); this.uploads.set(id, { ...image, deviceId: device.id, expires: Date.now() + 24 * 60 * 60 * 1000 });
           return json(response, 201, { id, name: image.name });
         }
+        if (method === 'GET' && route === '/mobile/api/approvals') return json(response, 200, this.approvals ? this.approvals.list({ limit: 50 }) : []);
         if (route.startsWith('/mobile/api/scrum')) {
           // The board from the phone: read it, move stories, read the daily, start a story.
           // Editing stories and sprints stays on the computer.
@@ -350,7 +352,8 @@ export class MobileGateway {
           const session = this.session(match[1]);
           // The same terminal menu and one-use answer the desktop Conversation offers.
           if (method === 'GET' && match[2] === 'messages') return json(response, 200, { ...(await this.conversationMedia.present(await this.transcripts.read(session), session, device.id)), prompt: session.process ? await readPrompt(this.sessions, session.id) : null });
-          if (method === 'POST' && match[2] === 'prompt') return json(response, 200, await answerPrompt(this.sessions, session.id, data.id, data.choice));
+          if (method === 'POST' && match[2] === 'prompt') return json(response, 200, this.approvals ? await this.approvals.answer({ source: 'phone', device: device.name, id: session.id, promptId: data.id, choice: data.choice }) : await answerPrompt(this.sessions, session.id, data.id, data.choice));
+          if (method === 'GET' && match[2] === 'prompt') return json(response, 200, { prompt: session.process ? await readPrompt(this.sessions, session.id) : null });
           if (method === 'POST' && match[2] === 'read-aloud') {
             const controller = new AbortController(); let complete = false;
             const abort = () => { if (!complete) controller.abort(); };

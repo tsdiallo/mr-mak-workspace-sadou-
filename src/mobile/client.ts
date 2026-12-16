@@ -9,7 +9,7 @@ export interface DictationInfo { available: boolean; provider: string | null; pr
 interface MobileState {
   ready: boolean; authenticated: boolean; connected: boolean; error: string
   sessions: ChatSession[]; agents: AgentInfo[]; selectedId: string | null
-  device?: { id: string; name: string }; defaultAgent?: string; defaultBypass?: boolean
+  device?: { id: string; name: string }; defaultAgent?: string; defaultBypass?: boolean; language?: 'fr' | 'en'
   dictation?: DictationInfo
   mutedChats?: string[]
 }
@@ -77,7 +77,7 @@ export async function startMobile() {
   starting = true
   const version = connectionVersion, controller = new AbortController(); bootstrapAbort = controller
   try {
-    const initial = await mobileApi<Pick<MobileState, 'sessions' | 'agents' | 'device' | 'defaultAgent' | 'defaultBypass' | 'dictation' | 'mutedChats'>>('/bootstrap', undefined, anySignal([controller.signal, AbortSignal.timeout(8000)]))
+    const initial = await mobileApi<Pick<MobileState, 'sessions' | 'agents' | 'device' | 'defaultAgent' | 'defaultBypass' | 'dictation' | 'mutedChats' | 'language'>>('/bootstrap', undefined, anySignal([controller.signal, AbortSignal.timeout(8000)]))
     if (version !== connectionVersion || controller.signal.aborted) return
     authRejected = false
     update({ ...initial, ready: true, authenticated: true, error: '', selectedId: initial.sessions.some(item => item.id === state.selectedId) ? state.selectedId : null })

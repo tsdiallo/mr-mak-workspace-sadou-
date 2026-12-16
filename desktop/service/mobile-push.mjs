@@ -1,5 +1,6 @@
 import { terminalPrompt } from './terminal-prompt.mjs';
 import webpush from 'web-push';
+import { resolveLanguage, translator } from './language.mjs';
 
 const fail = message => { throw Object.assign(new Error(message), { status: 400 }); };
 // The push services of Chrome and Android browsers, Firefox, Safari and Edge. The
@@ -69,7 +70,8 @@ export class MobilePush {
     if (this.muted().includes(session.id)) return;
     // Someone already has this chat open on a phone in front of them.
     if (this.gateway.watching(session.id)) return;
-    this.describe(session, body).then(text => this.notify(session, text)).catch(error => console.error(`Phone notification failed: ${error.message}`));
+    const T = translator(resolveLanguage(this.gateway.settings?.()?.language));
+    this.describe(session, body).then(text => this.notify(session, T(text))).catch(error => console.error(`Phone notification failed: ${error.message}`));
   }
   // With details on, a waiting chat says what it waits for: the question and the
   // command or file it concerns. Off by default: lock screens show this text.

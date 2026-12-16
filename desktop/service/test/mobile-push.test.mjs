@@ -1,3 +1,4 @@
+process.env.MRMAK_LANGUAGE ||= 'en';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
