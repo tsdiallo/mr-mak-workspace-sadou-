@@ -159,3 +159,4 @@
   .mobile-header:not(.mobile-header-chat) .mobile-icon { width: 32px; padding: 6px; }
   .mobile-header:not(.mobile-header-chat) .mobile-header-count { display: none; }
 }
+.mobile-game-banner { margin: 0; padding: 8px 14px; font-size: 12px; line-height: 1.4; color: #b9e6c6; background: #1f3a2a; border-bottom: 1px solid #2c5a3d; }

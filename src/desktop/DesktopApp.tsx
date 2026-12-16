@@ -5,6 +5,7 @@ import FilesRail, { FilePreview } from './FilesRail'
 import VoiceDock from './VoiceDock'
 import { Icon, Nose } from './Icons'
 import { setLanguage, t, useLanguage } from '../i18n'
+import { useGameMode } from './useGameMode'
 import './desktop.css'
 
 const Chats = lazy(() => import('./Chats'))
@@ -12,6 +13,7 @@ const Chats = lazy(() => import('./Chats'))
 export default function DesktopApp() {
   const state = useDesktop()
   useLanguage()
+  const game = useGameMode()
   useEffect(() => { setLanguage(state.settings.language) }, [state.settings.language])
   useEffect(() => { startDesktop() }, [])
   useEffect(() => {
@@ -24,6 +26,7 @@ export default function DesktopApp() {
   return <div className={`desktop-root ${surface}-root`}>
     {surface === 'chats' ? <Suspense fallback={<div className="desktop-boot"><Nose size={50} /></div>}><Chats /></Suspense> : <><div className="workspace-surface"><App />{state.preview && <FilePreview file={state.preview} />}</div><FilesRail /></>}
     {state.error && <div className="desktop-error" role="alert"><span>{state.error}</span><button onClick={dismissError} aria-label="Dismiss error"><Icon name="close" size={16} /></button></div>}
+    {game?.active && <div className="game-mode-pill" role="status" title={t('Agents run at a lower priority and Mr. Mak does not bring its windows forward. Questions go to your phone.')}>🎮 {t('Game Mode')}{game.app ? ` · ${game.app}` : ''}</div>}
     {!state.connected && <div className="desktop-offline">{t('Reconnecting to the local service…')}</div>}
     <VoiceDock />
   </div>

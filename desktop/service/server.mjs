@@ -38,6 +38,7 @@ import { chatCommands } from './chat-commands.mjs';
 import { isThemePreference } from './appearance.mjs';
 import { Scrum } from './scrum.mjs';
 import { Reviews } from './review.mjs';
+import { GameMode, MODES as GAME_MODES } from './game-mode.mjs';
 import { Approvals } from './approvals.mjs';
 import { resolveLanguage } from './language.mjs';
 
@@ -64,7 +65,7 @@ export async function createService({ repo, uiDir, stateDir, token = secret(), n
   const environment = parseEnv(await readFile(path.join(repo, '.env'), 'utf8').catch(() => ''));
   const settingsPath = path.join(stateDir, 'settings.json');
   const savedSettings = await readJson(settingsPath, null);
-  let settings = { defaultAgent: 'codex', defaultBypass: false, mobileBypass: false, mobileNotificationDetails: false, language: 'auto', defaultEffort: defaultWorkerEffort, coordinatorModel: environment.MRMAK_COORDINATOR_MODEL?.trim() || null, terminalFontSize: 13, terminalAppearance: 'original', workspaceTheme: 'dark', coordinatorEffort: 'medium', voiceName: 'cedar', voiceStyle: defaultVoiceStyle, handoffAfter: 40, handoffAt: savedSettings?.handoffAfter === 0 ? 0 : 70, groupTabsByProject: false, projectOrder: [], systemEvents: 'compact', ...savedSettings };
+  let settings = { defaultAgent: 'codex', defaultBypass: false, mobileBypass: false, mobileNotificationDetails: false, language: 'auto', gameMode: 'auto', gameApps: [], gameIgnored: [], defaultEffort: defaultWorkerEffort, coordinatorModel: environment.MRMAK_COORDINATOR_MODEL?.trim() || null, terminalFontSize: 13, terminalAppearance: 'original', workspaceTheme: 'dark', coordinatorEffort: 'medium', voiceName: 'cedar', voiceStyle: defaultVoiceStyle, handoffAfter: 40, handoffAt: savedSettings?.handoffAfter === 0 ? 0 : 70, groupTabsByProject: false, projectOrder: [], systemEvents: 'compact', ...savedSettings };
   if (settings.groupTabsByProject === true) {
     await sessions.groupByProject(settings.projectOrder);
     settings.groupTabsByProject = false;
@@ -98,7 +99,10 @@ export async function createService({ repo, uiDir, stateDir, token = secret(), n
   const send = (ws, type, value) => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type, ...value })); };
   const broadcast = (type, value) => { for (const ws of clients) send(ws, type, value); };
   const nativeSettings = new NativeSettings(native, value => broadcast('native-settings', value));
-  const show = (window, extra = {}) => { native({ type: 'window', action: 'show', window }); broadcast('navigate', { window, ...extra }); };
+  // During a detected game Mr. Mak never pulls a window over it; the view still changes.
+  const show = (window, extra = {}) => { if (!(gameMode?.state.active && gameMode.state.reason !== 'manual')) native({ type: 'window', action: 'show', window }); broadcast('navigate', { window, ...extra }); };
+  let gameMode;
+  const readAlouds = () => { try { readAloud.close(); } catch { /* not running */ } };
   const focus = id => { sessions.get(id); selectedId = id; settings.selectedId = id; scheduleSettings(); show('chats', { sessionId: id }); return { selectedId: id }; };
   const registry = async () => readJson(path.join(repo, 'workspace', 'workspace.json'), { entities: [] });
   const workspace = new Workspace(repo, () => broadcast('workspace-changed', {}));
@@ -185,6 +189,8 @@ export async function createService({ repo, uiDir, stateDir, token = secret(), n
   const approvals = await new Approvals({ stateDir, sessions, changed: entry => broadcast('approval', { approval: entry }) }).init();
   const scrum = await new Scrum({ repo, sessions, approvals, language: () => resolveLanguage(settings.language), changed: board => { broadcast('scrum', { board }); mobile?.broadcast?.({ type: 'scrum' }); }, announce: value => mobile?.push.announce(value) }).init();
   scrum.reviews = new Reviews({ scrum, sessions, repo, transcripts, available: agent => inventory().some(item => item.id === agent && item.available), announce: value => mobile?.push.announce(value) });
+  gameMode = new GameMode({ sessions, settings: () => settings, changed: state => { broadcast('game-mode', { gameMode: state }); mobile?.broadcast?.({ type: 'game-mode', gameMode: state }); },
+    onActive: active => { if (active) readAlouds(); } }).start();
   sessions.on('session', session => { broadcast('session', { session }); integrations.publish('session', { event: session.status, session }).catch(() => {}); });
   sessions.on('screen-cleared', ({ id }) => broadcast('screen-cleared', { id }));
   sessions.on('service-error', error => broadcast('service-error', { error: publicError(error) }));
@@ -247,6 +253,7 @@ export async function createService({ repo, uiDir, stateDir, token = secret(), n
         if (method === 'POST' && url.pathname === '/api/mobile/pair') return json(response, 200, await mobile.newPairing());
         if (method === 'POST' && url.pathname === '/api/mobile/approve') return json(response, 200, await mobile.approve(data.id));
         if (method === 'POST' && url.pathname === '/api/mobile/revoke') return json(response, 200, await mobile.revoke(data.id));
+        if (method === 'GET' && url.pathname === '/api/game-mode') return json(response, 200, { ...gameMode.status(), sample: gameMode.lastSample || null });
         if (method === 'GET' && url.pathname === '/api/approvals') return json(response, 200, approvals.list({ limit: url.searchParams.get('limit'), chatId: url.searchParams.get('chat') || undefined }));
         if (url.pathname.startsWith('/api/scrum')) {
           if (method === 'GET' && url.pathname === '/api/scrum') return json(response, 200, scrum.state());
@@ -356,6 +363,9 @@ export async function createService({ repo, uiDir, stateDir, token = secret(), n
           if (typeof data.mobileBypass === 'boolean') settings.mobileBypass = data.mobileBypass;
           if (typeof data.mobileNotificationDetails === 'boolean') settings.mobileNotificationDetails = data.mobileNotificationDetails;
           if (['auto', 'fr', 'en'].includes(data.language)) settings.language = data.language;
+          if (GAME_MODES.includes(data.gameMode)) settings.gameMode = data.gameMode;
+          for (const key of ['gameApps', 'gameIgnored']) if (Array.isArray(data[key]) && data[key].length <= 40 && data[key].every(item => typeof item === 'string' && /^[\w .()+-]{1,60}$/.test(item))) settings[key] = [...new Set(data[key].map(item => item.trim().toLowerCase().replace(/\.exe$/, '')).filter(Boolean))];
+          if (data.gameMode !== undefined || data.gameApps !== undefined || data.gameIgnored !== undefined) void gameMode.update().catch(() => {});
           if (workerEfforts.includes(data.defaultEffort)) settings.defaultEffort = data.defaultEffort;
           if (Number.isInteger(data.terminalFontSize) && data.terminalFontSize >= 10 && data.terminalFontSize <= 24) settings.terminalFontSize = data.terminalFontSize;
           if (['focus', 'original'].includes(data.terminalAppearance)) settings.terminalAppearance = data.terminalAppearance;
@@ -500,7 +510,7 @@ export async function createService({ repo, uiDir, stateDir, token = secret(), n
   });
   const origin = await listen(server);
   files.uiOrigin = origin;
-  mobile = await new MobileGateway({ ...mobileOptions, scrum, approvals, transcripts, readAloud, dictation, chooseDictation, repo, uiDir, stateDir, sessions, attachments, closeChat, settings: () => settings, changed: state => broadcast('mobile-state', { mobile: state }) }).init();
+  mobile = await new MobileGateway({ ...mobileOptions, scrum, approvals, gameMode: () => gameMode.status(), transcripts, readAloud, dictation, chooseDictation, repo, uiDir, stateDir, sessions, attachments, closeChat, settings: () => settings, changed: state => broadcast('mobile-state', { mobile: state }) }).init();
   const wss = new WebSocketServer({ noServer: true, maxPayload: 128 * 1024 });
   server.on('upgrade', (request, socket, head) => {
     const url = new URL(request.url, origin);
@@ -543,7 +553,7 @@ export async function createService({ repo, uiDir, stateDir, token = secret(), n
       async close() {
         if (closing) return; closing = true; mcp.close(); nativeSettings.close(); await files.writes.catch(() => {});
       watcher?.close(); clearTimeout(restoreTimer); coordinator.close(); clearTimeout(settingsTimer); await saveSettings(); await transcriptSave; await quick.saves; await workspace.writes;
-      dictation.close(); scrum.close(); await mobile.close();
+      dictation.close(); scrum.close(); gameMode.close(); await mobile.close();
       for (const ws of wss.clients) ws.terminate();
       wss.close(); await sessions.close();
       server.closeAllConnections(); contentServer.closeAllConnections();

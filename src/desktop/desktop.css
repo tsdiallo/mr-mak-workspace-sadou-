@@ -268,3 +268,5 @@
 .model-menu-option:disabled,.model-menu-efforts button:disabled,.model-menu-action:disabled{cursor:default;opacity:.55}
 .model-menu-note{margin:0;font-size:9.5px;line-height:1.45;color:var(--text-dim)}
 .model-menu-action{padding:6px 8px;border:1px solid color-mix(in srgb,var(--pink) 33%,transparent);border-radius:7px;background:color-mix(in srgb,var(--pink) 10%,transparent);color:var(--text-bright);font:inherit;font-size:10.5px;cursor:pointer}
+.game-mode-pill{position:fixed;left:50%;bottom:14px;transform:translateX(-50%);z-index:60;padding:6px 14px;border-radius:16px;background:#1f3a2a;color:#b9e6c6;border:1px solid #2c5a3d;font-size:11px;pointer-events:auto}
+.settings-scroll input:not([type]){width:100%;border:1px solid color-mix(in srgb,var(--text) 12%,transparent);border-radius:7px;background:var(--surface-solid);color:var(--text);padding:9px;font:12px var(--font-body)}.game-mode-state{color:#7fd39a!important}
