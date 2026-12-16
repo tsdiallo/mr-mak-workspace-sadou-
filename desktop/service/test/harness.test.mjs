@@ -21,7 +21,7 @@ test('a new project has one rulebook for every agent, its commands, shared memor
   const harness = await readHarness(dir);
   assert.equal(harness.commands.test, 'npm ci && npm test'); assert.equal(harness.branches.production, 'main');
   const agents = await readFile(path.join(dir, 'AGENTS.md'), 'utf8');
-  assert.match(agents, /# Shop API\n\nOrders and payments\./); assert.match(agents, /Test: `npm ci && npm test`/); assert.match(agents, /project-memory/);
+  assert.match(agents, /# Shop API\n\nOrders and payments\./); assert.match(agents, /Test: `npm ci && npm test`/); assert.match(agents, /project-memory/); assert.match(agents, /methode-prompting-poteto/); assert.match(agents, /without proof/);
   assert.equal(await readFile(path.join(dir, 'CLAUDE.md'), 'utf8').then(text => text.split('\n')[0]), '@AGENTS.md', 'Claude imports the same rules');
   for (const file of ['memory/conventions.md', 'memory/pitfalls.md', 'memory/decisions/0001-record-decisions.md', 'memory/delivered.md', '.env.example', 'package.json'])
     assert.ok(existsSync(path.join(dir, file)), file);
@@ -76,6 +76,7 @@ test('in a harnessed project: briefs name the rules, the review blocks a secret,
   await scrum.start(story.id, { agent: 'claude' });
   const devBrief = await readFile(path.join(workspace, scrum.story(story.id).brief), 'utf8');
   assert.match(devBrief, /## Project harness\n\nFollow `AGENTS\.md`/); assert.ok(devBrief.includes(harness.commands.test)); assert.match(devBrief, /memory\/ updated when a decision/);
+  assert.match(devBrief, /## How to work\n\n- Start your first reply by restating the goal[\s\S]*smallest usable version end to end first[\s\S]*Never write "done" without proof/);
   git(dir, 'checkout', '-q', '-b', branchFor(story));
   await writeFile(path.join(dir, 'pay.js'), 'export const key = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz";\n'); git(dir, 'add', '.'); git(dir, 'commit', '-qm', 'pay');
   const finish = async id => { const chat = chats.get(id); chat.completionVersion++; sessions.emit('session', chat); for (let i = 0; i < 40; i++) { await new Promise(resolve => setTimeout(resolve, 40)); if (scrum.story(story.id).qa?.status !== 'verifying') break; } await scrum.saves; };

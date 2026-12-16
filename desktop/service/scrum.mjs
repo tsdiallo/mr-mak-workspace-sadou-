@@ -175,7 +175,12 @@ export class Scrum {
       '', '## Definition of Done', '', ...(harness?.definitionOfDone?.length ? harness.definitionOfDone : this.board.definitionOfDone).map(item => `- ${item}`),
       ...(harness ? ['', '## Project harness', '', `Follow \`AGENTS.md\` (the rules every agent follows here) and read \`memory/\` first with the project-memory skill. Run \`${harness.commands?.test || 'the test command'}\` before you finish, and add what you learned to memory/.`] : []),
       '', '## Branch', '', `Work on the branch \`${story.branch || branchFor(story)}\`, created from \`${story.base || this.board.settings.baseBranch || 'main'}\` if it does not exist. Commit your work there and do not merge it: an independent reviewer reads the branch diff against its acceptance criteria, then the person merges. If a GitHub or GitLab connector is available, you may open a draft merge request.`,
-      '', '## When you finish', '', 'Reply with a short summary: what changed, how each criterion is met, and anything left open.', ''];
+      '', '## How to work', '',
+      '- Start your first reply by restating the goal and the criteria in two lines, without adding ideas.',
+      '- Build the smallest usable version end to end first, then complete it. Ideas beyond the criteria go in a "Later" list, not in the branch.',
+      '- Settle details yourself with sensible defaults. Ask the person only questions of substance, after you have looked yourself.',
+      '- Prove what you claim: the commands you ran and their output, the files, the tests. Never write "done" without proof.',
+      '', '## When you finish', '', 'Reply with: what changed, the proof for each criterion, what is left open, and the "Later" list.', ''];
     return lines.join('\n');
   }
   // Opens a chat that starts by reading the story's brief, and links it to the story.

@@ -13,7 +13,7 @@ import { promisify } from 'node:util';
 const run = promisify(execFile);
 const fail = (message, status = 400) => { throw Object.assign(new Error(message), { status }); };
 const skillsRoot = fileURLToPath(new URL('../../.agents/skills/', import.meta.url));
-export const SHARED_SKILLS = ['mr-review', 'qa-testing', 'project-memory'];
+export const SHARED_SKILLS = ['mr-review', 'qa-testing', 'project-memory', 'methode-prompting-poteto'];
 
 export const STACKS = {
   node: { label: 'Node / TypeScript', commands: { install: 'npm ci', test: 'npm ci && npm test', lint: 'npm run lint --if-present', build: 'npm run build --if-present' }, ignore: ['node_modules/', 'dist/', 'coverage/', '.env', '.env.*', '!.env.example'] },
@@ -55,6 +55,9 @@ commands, branches and protected paths.
    \`memory/decisions/\` that touch your task. Use the \`project-memory\` skill.
 2. If you were given a story brief, read it: its acceptance criteria and
    Definition of Done are the contract.
+3. Work the way the \`methode-prompting-poteto\` skill describes: restate the
+   goal, build the smallest usable version end to end first, settle details
+   with sensible defaults, and prove what you claim.
 
 ## Commands
 
@@ -86,7 +89,8 @@ Run the test command before you report a task as finished.
   and keep \`.env.example\` up to date.
 - Change protected paths without being asked: ${h.protected.map(item => `\`${item}\``).join(', ')}.
 - Change unrelated files, reformat whole files or upgrade dependencies that the
-  task does not need.
+  task does not need. Extra ideas go in a "Later" list, not in the branch.
+- Say "done" without proof: a command and its output, a file, a test.
 
 ## After the task
 

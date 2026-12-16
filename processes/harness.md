@@ -22,7 +22,7 @@ On the Scrum board, press **Project**:
 | `CLAUDE.md` | `@AGENTS.md`: Claude imports the same rules. |
 | `harness.json` | Machine-readable: `commands.install/dev/test/lint/build`, `branches.base/production`, `protected` paths, `definitionOfDone`. |
 | `memory/` | Shared memory: `conventions.md`, `pitfalls.md`, `decisions/` (ADR), `delivered.md`. |
-| `.agents/skills`, `.claude/skills` | `mr-review`, `qa-testing`, `project-memory` for both agents. |
+| `.agents/skills`, `.claude/skills` | `mr-review`, `qa-testing`, `project-memory` and `methode-prompting-poteto` for both agents. |
 | `.env.example` | Variable names only. Real secrets stay in `.env`, ignored by Git. |
 
 ## How Mr. Mak uses it
@@ -39,3 +39,16 @@ On the Scrum board, press **Project**:
   criteria, branch, review and test rounds).
 - Agents record conventions, pitfalls and decisions with the
   `project-memory` skill, in the same change as the code.
+
+## Working method
+
+Every agent follows the `methode-prompting-poteto` skill (in French). Mr. Mak
+applies it in its own messages:
+
+- **Developer brief**: restate the goal and criteria first, smallest usable
+  version end to end, details settled with defaults, extra ideas in a "Later"
+  list, nothing "done" without proof.
+- **Review corrections**: "change only what this review names, keep everything
+  else identical", with the proof for each point.
+- **Verdicts and test reports**: criteria are met only with evidence (file and
+  line, test name), as before.

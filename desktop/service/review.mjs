@@ -183,6 +183,6 @@ export class Reviews {
       ...unmet.map(item => `Unmet criterion: ${item.criterion} (${item.evidence})`),
       ...verdict.findings.map(item => `${item.severity.toUpperCase()} ${item.file}${item.line ? `:${item.line}` : ''}: ${item.message}`),
       ...(verdict.outOfScope.length ? [`Out of scope, remove from the branch: ${verdict.outOfScope.join(', ')}`] : []),
-      `Fix these on branch ${story.review.branch || branchFor(story)}, commit, and reply with a summary. Full verdict: ${story.review.files.verdict}`].join('\n');
+      `Change only what this review names and keep everything else identical. Fix these on branch ${story.review.branch || branchFor(story)}, commit, and reply with each point, its fix and the proof (command output, file and line). Full verdict: ${story.review.files.verdict}`].join('\n');
   }
 }

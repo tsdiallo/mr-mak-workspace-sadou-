@@ -153,7 +153,7 @@ export class QA {
       story.startedTurns = this.sessions.get(story.chatId).completionVersion || 0;
       const lines = [`Acceptance tests round ${qa.round} of "${story.title}" failed. ${outcome.report?.summary || ''}`, ...outcome.reasons,
         ...(outcome.run ? [`Mr. Mak ran \`${outcome.run.command}\` on ${qa.branch} (exit ${outcome.run.exitCode}). Log: ${qa.files.run}`] : []),
-        'Fix the application code on the story branch (keep the tester\'s tests), commit, and reply with a summary. The review and the tests run again.'];
+        'Fix only what makes these tests fail, on the story branch (keep the tester\'s tests and everything else identical), commit, and reply with each fix and the passing command output. The review and the tests run again.'];
       try { this.sessions.input(story.chatId, lines.join('\n'), { coordinator: true, submit: true }); qa.sent = true; } catch { qa.sent = false; }
     }
     await this.scrum.save();
