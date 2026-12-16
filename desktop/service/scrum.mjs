@@ -142,6 +142,7 @@ export class Scrum {
       this.board.settings.dailyTime = data.dailyTime;
     }
     if (data.autoReview !== undefined) this.board.settings.autoReview = data.autoReview === true;
+    if (data.reviewer !== undefined) { if (!['auto', 'claude', 'codex'].includes(data.reviewer)) fail('Choose auto, claude or codex as reviewer.'); this.board.settings.reviewer = data.reviewer; }
     if (data.baseBranch !== undefined) {
       if (typeof data.baseBranch !== 'string' || !/^[A-Za-z0-9._/-]{1,100}$/.test(data.baseBranch) || data.baseBranch.startsWith('-')) fail('The base branch uses letters, digits, . _ / and -.');
       this.board.settings.baseBranch = data.baseBranch;

@@ -132,3 +132,20 @@ test('code in another project folder: chats run there, review files stay in the 
   assert.equal(scrum.story(story.id).review.status, 'approved');
   assert.match(await readFile(path.join(fx.repo, current.review.files.verdict), 'utf8'), /"verdict":"approve"/);
 });
+
+test('without Codex, or when chosen, Claude reviews Claude in a fresh chat', async () => {
+  const fx = await fixture(), { scrum, story, created } = fx;
+  scrum.reviews.available = agent => agent === 'claude';
+  await scrum.start(story.id, { agent: 'claude' });
+  await writeFile(path.join(fx.repo, 'work.js'), 'z\n');
+  await scrum.reviews.start(story.id);
+  assert.equal(created[1].agent, 'claude'); assert.notEqual(scrum.story(story.id).review.chatId, scrum.story(story.id).chatId);
+  assert.match(await readFile(path.join(fx.repo, scrum.story(story.id).review.files.brief), 'utf8'), /not from the developer's conversation/);
+  scrum.reviews.available = () => true;
+  await scrum.setSettings({ reviewer: 'claude' });
+  await scrum.reviews.start(story.id).catch(() => {});
+  scrum.story(story.id).review.status = 'error';
+  await scrum.reviews.start(story.id);
+  assert.equal(created.at(-1).agent, 'claude', 'a fixed choice wins over the other agent');
+  await assert.rejects(scrum.setSettings({ reviewer: 'gpt' }), /auto, claude or codex/);
+});

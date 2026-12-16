@@ -14,7 +14,7 @@ type Story = { id: string; title: string; description: string; acceptance: strin
 type Sprint = { id: string; name: string; goal: string; start: string | null; end: string | null; status: 'planned' | 'active' | 'closed'; retro?: string; velocity?: number }
 type Review = { round: number; status: 'reviewing' | 'changes' | 'approved' | 'escalated' | 'error'; chatId?: string; agent?: string; mode?: 'branch' | 'worktree'; branch?: string | null; base?: string; error?: string | null; summary?: string; forced?: boolean; sent?: boolean
   criteria?: { criterion: string; met: boolean; evidence: string }[]; findings?: { severity: 'blocker' | 'major' | 'minor'; file: string; line: number | null; message: string }[]; outOfScope?: string[]; files?: { diff: string; brief: string; verdict: string }; history?: { round: number; verdict: string }[] }
-type Board = { sprints: Sprint[]; stories: Story[]; definitionOfDone: string[]; activeSprintId: string | null; settings?: { dailyTime: string | null; autoReview?: boolean; baseBranch?: string }; root?: string }
+type Board = { sprints: Sprint[]; stories: Story[]; definitionOfDone: string[]; activeSprintId: string | null; settings?: { dailyTime: string | null; autoReview?: boolean; baseBranch?: string; reviewer?: 'auto' | 'claude' | 'codex' }; root?: string }
 type Approval = { id: string; at: string; source: 'desktop' | 'phone'; device: string | null; chat: string; chatId: string; question: string; detail: string; answer: string }
 type Draft = { id?: string; title: string; description: string; acceptance: string; points: string; sprintId: string; cwd: string }
 
@@ -144,7 +144,9 @@ export default function ScrumPanel({ onClose }: { onClose: () => void }) {
         <small>{t('while Mr. Mak runs; paired phones get a notification.')}</small></label>
       <label className="scrum-daily-time"><input type="checkbox" checked={board?.settings?.autoReview !== false} onChange={event => void run(() => api('/scrum/settings', { autoReview: event.target.checked }))} /> {t('Review automatically when a story reaches Review, against the branch')}
         <input aria-label={t('Base branch')} className="scrum-base" defaultValue={board?.settings?.baseBranch || 'main'} onBlur={event => { if (event.target.value && event.target.value !== board?.settings?.baseBranch) void run(() => api('/scrum/settings', { baseBranch: event.target.value })) }} />
-        <small>{t('The reviewer is the other agent (Codex reviews Claude, and the reverse). After 3 rounds of changes the story comes back to you. Merging stays your decision.')}</small></label>
+        <small>{t('After 3 rounds of changes the story comes back to you. Merging stays your decision.')}</small></label>
+      <label className="scrum-daily-time">{t('Reviewer')} <select aria-label={t('Reviewer')} value={board?.settings?.reviewer || 'auto'} onChange={event => void run(() => api('/scrum/settings', { reviewer: event.target.value }))}><option value="auto">{t('Automatic: the other agent, else Claude')}</option><option value="claude">Claude</option><option value="codex">Codex</option></select>
+        <small>{t('The reviewer always works in a fresh chat: it reads the story, the criteria and the diff, never the developer’s conversation.')}</small></label>
     </details>
     {draft && <div className="scrum-modal" role="dialog" aria-label={draft.id ? t('Edit story') : t('New story')}><form onSubmit={event => void saveStory(event)}>
       <h3>{draft.id ? t('Edit story') : t('New story')}</h3>

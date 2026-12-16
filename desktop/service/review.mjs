@@ -60,7 +60,7 @@ export function readVerdict(value, criteria) {
 export function reviewBrief({ story, definitionOfDone, diff, files, verdictFile, round }) {
   return [
     `# Merge request review · ${story.title} · round ${round}`, '',
-    'You are the reviewer, not the author. Follow the `mr-review` skill. Do not change any file except the verdict file.', '',
+    'You are the reviewer, not the author: you start from this brief and the diff, not from the developer\'s conversation. Follow the `mr-review` skill. Do not change any file except the verdict file.', '',
     '## User story', '', story.description || '_No description._', '',
     '## Acceptance criteria', '', ...(story.acceptance.length ? story.acceptance.map(item => `- ${item}`) : ['- _None written: judge against the description and flag the missing criteria as a major finding._']), '',
     '## Definition of Done', '', ...definitionOfDone.map(item => `- ${item}`), '',
@@ -82,13 +82,17 @@ export class Reviews {
   constructor({ scrum, sessions, repo, transcripts = null, available = () => true, announce = async () => {} }) {
     Object.assign(this, { scrum, sessions, repo, transcripts, available, announce });
   }
-  settings() { return { autoReview: true, baseBranch: 'main', ...(this.scrum.board.settings || {}) }; }
+  settings() { return { autoReview: true, baseBranch: 'main', reviewer: 'auto', ...(this.scrum.board.settings || {}) }; }
   async start(id, { agent } = {}) {
     const story = this.scrum.story(id);
     if (story.review?.status === 'reviewing' && this.scrum.chat(story.review.chatId) && !this.scrum.chat(story.review.chatId).missing) fail('A review is already running for this story.', 409);
     const round = (story.review?.round || 0) + 1;
     const author = this.scrum.chat(story.chatId)?.agent;
-    const reviewer = agent || [otherAgent(author || 'claude'), author || 'claude'].find(item => ['claude', 'codex'].includes(item) && this.available(item)) || 'claude';
+    // Auto: the other agent when it is installed, else Claude in a fresh chat that
+    // never saw the developer's conversation. A fixed choice wins when installed.
+    const chosen = this.settings().reviewer;
+    const reviewer = agent || (['claude', 'codex'].includes(chosen) && this.available(chosen) ? chosen
+      : [otherAgent(author || 'claude'), 'claude', author].find(item => ['claude', 'codex'].includes(item) && this.available(item)) || 'claude');
     const base = story.base || this.settings().baseBranch, branch = story.branch || branchFor(story);
     // Code can live in another project folder; the review files always stay in the workspace.
     const project = story.cwd || this.repo, elsewhere = path.resolve(project) !== path.resolve(this.repo);

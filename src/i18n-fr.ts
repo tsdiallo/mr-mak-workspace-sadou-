@@ -261,4 +261,8 @@ export const fr: Record<string, string> = {
   "Approved · ready to merge": "Approuvé · prêt à fusionner",
   "Needs you after {round} rounds": "À vous après {round} tours",
   "Review failed": "Revue échouée",
+  "After 3 rounds of changes the story comes back to you. Merging stays your decision.": "Après 3 allers-retours, la story vous revient. La fusion reste votre décision.",
+  "Reviewer": "Relecteur",
+  "Automatic: the other agent, else Claude": "Automatique : l’autre agent, sinon Claude",
+  "The reviewer always works in a fresh chat: it reads the story, the criteria and the diff, never the developer’s conversation.": "Le relecteur travaille toujours dans une conversation neuve : il lit la story, les critères et le diff, jamais la conversation du développeur.",
 }
