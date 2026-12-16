@@ -262,8 +262,8 @@ export async function createService({ repo, uiDir, stateDir, token = secret(), n
         if (url.pathname.startsWith('/api/harness')) {
           const remember = async dir => { const others = (settings.pinnedProjects || []).filter(item => projectKey(item) !== projectKey(dir)); settings.pinnedProjects = [...others, dir].slice(-30); await saveSettings(); };
           if (method === 'GET' && url.pathname === '/api/harness') return json(response, 200, { stacks: Object.fromEntries(Object.entries(STACKS).map(([id, kit]) => [id, kit.label])), harness: await readHarness(url.searchParams.get('path')), parent: path.dirname(repo) });
-          if (method === 'POST' && url.pathname === '/api/harness/create') { const created = await createProject(data); await remember(created.dir); return json(response, 201, created); }
-          if (method === 'POST' && url.pathname === '/api/harness/install') { const installed = await installHarness(data.path, { stack: data.stack, description: data.description }); await remember(installed.dir); return json(response, 200, installed); }
+          if (method === 'POST' && url.pathname === '/api/harness/create') { const created = await createProject({ ...data, language: resolveLanguage(settings.language) }); await remember(created.dir); return json(response, 201, created); }
+          if (method === 'POST' && url.pathname === '/api/harness/install') { const installed = await installHarness(data.path, { stack: data.stack, description: data.description, language: resolveLanguage(settings.language) }); await remember(installed.dir); return json(response, 200, installed); }
           throw Object.assign(new Error('Not found'), { status: 404 });
         }
         if (method === 'GET' && url.pathname === '/api/finops') return json(response, 200, await finops.report({ fresh: url.searchParams.get('fresh') === '1' }));

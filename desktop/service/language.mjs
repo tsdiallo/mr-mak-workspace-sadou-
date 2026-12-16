@@ -61,6 +61,14 @@ const fr = {
   'Acceptance tests passed · ready for production': 'Recette réussie · prête pour la prod',
   'Acceptance tests could not be verified · needs you': 'Recette non vérifiable · à vous',
   'Review: still changes after {round} rounds · needs you': 'Revue : encore des corrections après {round} tours · à vous',
+  "The tester reported failures.": "Le testeur a signalé des échecs.",
+  "The test command failed (exit {code}).": "La commande de tests a échoué (code {code}).",
+  "The test command failed (exit {code}, timed out).": "La commande de tests a échoué (code {code}, délai dépassé).",
+  "Criteria without a passing test: {list}.": "Critères sans test qui passe : {list}.",
+  "The tester changed files that are not tests: {list}.": "Le testeur a modifié des fichiers qui ne sont pas des tests : {list}.",
+  "Acceptance tests round {round} of \"{title}\" failed.": "Le tour de recette {round} de « {title} » a échoué.",
+  "Mr. Mak ran `{command}` on {branch} (exit {code}). Log: {log}": "Mr. Mak a lancé `{command}` sur {branch} (code {code}). Journal : {log}",
+  "Fix only what makes these tests fail, on the story branch (keep the tester's tests and everything else identical), commit, and reply with each fix and the passing command output. The review and the tests run again.": "Corrigez seulement ce qui fait échouer ces tests, sur la branche de la story (gardez les tests du testeur et tout le reste identique), committez, puis répondez avec chaque correction et la sortie de la commande qui passe. La revue et les tests repassent ensuite.",
 };
 export function translator(language) {
   return (text, values = {}) => {

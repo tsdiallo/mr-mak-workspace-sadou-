@@ -54,7 +54,20 @@ export function readReport(value, criteria) {
   return { verdict, summary: text(value.summary, 600), criteria: covered, notes: text(value.notes, 1200), tools: Array.isArray(value.tools) ? value.tools.slice(0, 20).map(item => text(item, 80)).filter(Boolean) : [] };
 }
 
-export function qaBrief({ story, branch, command, report, round }) {
+export function qaBrief({ story, branch, command, report, round, language = 'en' }) {
+  if (language === 'fr') return [
+    `# Recette · ${story.title} · tour ${round}`, '',
+    'Vous êtes le testeur. La revue de code est approuvée ; votre rôle est de prouver chaque critère d\'acceptation par des tests. Suivez la skill `qa-testing`. Rédigez le résumé et les notes en français ; gardez les clés et les valeurs JSON telles qu\'indiquées.', '',
+    '## Règles', '',
+    `- Travaillez sur la branche \`${branch}\`. Ajoutez ou modifiez **uniquement des fichiers de test** (dossiers de tests, *.test.*, *.spec.*, test_*.py, *_test.go, configurations de test). Mr. Mak rejette le tour si un autre fichier change.`,
+    '- Committez vos tests sur la branche. Ne fusionnez pas, ne poussez pas en production et ne modifiez pas le code de l\'application. Un test qui échoue est un résultat, pas quelque chose à corriger dans le code.',
+    `- Mr. Mak lance lui-même cette commande sur une copie propre de la branche quand vous avez fini : \`${command || '(non définie : demandez à la personne de la régler sur le tableau)'}\`. Vérifiez que vos tests tournent avec elle.`,
+    '- Utilisez les skills et connecteurs dont vous disposez quand ils aident : navigateur ou Playwright pour les parcours de bout en bout, connecteurs d\'API pour l\'intégration. Citez-les dans le rapport.', '',
+    '## User story', '', story.description || '_Pas de description._', '',
+    '## Critères d\'acceptation', '', ...(story.acceptance.length ? story.acceptance.map(item => `- ${item}`) : ['- _Aucun critère écrit : signalez-le et concluez en échec._']), '',
+    '## Rapport', '', `Écrivez ce JSON dans \`${report}\` (ou, si vous ne pouvez pas y écrire, terminez votre réponse par ce JSON dans un bloc de code json), puis répondez en une ligne : pass ou fail.`, '',
+    '```json', JSON.stringify({ verdict: 'pass | fail', summary: 'Une ou deux phrases.', criteria: story.acceptance.map(criterion => ({ criterion, tests: ['fichier::nom du test'], passed: true })), tools: ['playwright'], notes: 'Ce que vous n\'avez pas pu tester, et pourquoi.' }, null, 2), '```', '',
+  ].join('\n');
   return [
     `# Acceptance tests · ${story.title} · round ${round}`, '',
     'You are the tester. The code review is approved; your job is to prove each acceptance criterion with tests. Follow the `qa-testing` skill.', '',
@@ -90,11 +103,13 @@ export class QA {
     const files = { brief: `${folder}/round-${round}.md`, report: `${folder}/round-${round}.json`, run: `${folder}/round-${round}.log` };
     const shown = relative => elsewhere ? path.join(this.repo, relative) : relative;
     await mkdir(path.join(this.repo, folder), { recursive: true });
-    await writeFile(path.join(this.repo, files.brief), qaBrief({ story, branch, command, report: shown(files.report), round }));
+    await writeFile(path.join(this.repo, files.brief), qaBrief({ story, branch, command, report: shown(files.report), round, language: this.scrum.language() }));
     const chosen = this.settings().tester, author = this.scrum.chat(story.chatId)?.agent;
     const tester = agent || (['claude', 'codex'].includes(chosen) && this.available(chosen) ? chosen : [otherAgent(author || 'claude'), 'claude', author].find(item => ['claude', 'codex'].includes(item) && this.available(item)) || 'claude');
     const session = await this.sessions.create({ agent: tester, name: `Tests · ${story.title}`.slice(0, 60), bypass: false, cwd: project, readDir: elsewhere ? this.repo : undefined,
-      initialPrompt: `Write and run the acceptance tests described in \`${shown(files.brief)}\`. Follow the qa-testing skill, change test files only, commit them on the story branch, write the report, then reply with one line.` });
+      initialPrompt: this.scrum.language() === 'fr'
+        ? `Écrivez et lancez les tests de recette décrits dans \`${shown(files.brief)}\`. Suivez la skill qa-testing, ne modifiez que des fichiers de test, committez-les sur la branche de la story, écrivez le rapport, puis répondez en une ligne.`
+        : `Write and run the acceptance tests described in \`${shown(files.brief)}\`. Follow the qa-testing skill, change test files only, commit them on the story branch, write the report, then reply with one line.` });
     story.chats = [...(story.chats || []), { id: session.id, role: 'tester', agent: tester, round }].slice(-30);
     story.qa = { round, status: 'testing', chatId: session.id, agent: tester, branch, head, command: command || null, files, startedTurns: session.completionVersion || 0, startedAt: this.scrum.now().toISOString(), history: story.qa?.history || [] };
     await this.scrum.save();
@@ -121,12 +136,12 @@ export class QA {
     const outside = nonTestFiles(changed);
     const result = await this.runner({ project, ref: qa.branch, command: qa.command });
     await writeFile(path.join(this.repo, qa.files.run), `$ ${result.command}\n# commit ${result.commit} · exit ${result.exitCode}${result.timedOut ? ' (timed out)' : ''} · ${Math.round(result.durationMs / 1000)} s\n\n${result.output}`);
-    const uncovered = report.criteria.filter(item => !item.tests.length || !item.passed);
+    const uncovered = report.criteria.filter(item => !item.tests.length || !item.passed), T = translator(this.scrum.language());
     const reasons = [
-      ...(report.verdict !== 'pass' ? ['The tester reported failures.'] : []),
-      ...(result.exitCode !== 0 ? [`The test command failed (exit ${result.exitCode}${result.timedOut ? ', timed out' : ''}).`] : []),
-      ...(uncovered.length ? [`Criteria without a passing test: ${uncovered.map(item => item.criterion).join('; ')}.`] : []),
-      ...(outside.length ? [`The tester changed files that are not tests: ${outside.join(', ')}.`] : []),
+      ...(report.verdict !== 'pass' ? [T('The tester reported failures.')] : []),
+      ...(result.exitCode !== 0 ? [T(result.timedOut ? 'The test command failed (exit {code}, timed out).' : 'The test command failed (exit {code}).', { code: result.exitCode })] : []),
+      ...(uncovered.length ? [T('Criteria without a passing test: {list}.', { list: uncovered.map(item => item.criterion).join('; ') })] : []),
+      ...(outside.length ? [T('The tester changed files that are not tests: {list}.', { list: outside.join(', ') })] : []),
     ];
     return { passed: !reasons.length, reasons, report, run: { command: result.command, commit: result.commit, exitCode: result.exitCode, timedOut: result.timedOut, durationMs: result.durationMs, tail: result.output.slice(-1500) }, testFiles: changed.filter(file => !outside.includes(file)), outside };
   }
@@ -151,9 +166,9 @@ export class QA {
     const developer = this.scrum.chat(story.chatId);
     if (developer && !developer.missing) {
       story.startedTurns = this.sessions.get(story.chatId).completionVersion || 0;
-      const lines = [`Acceptance tests round ${qa.round} of "${story.title}" failed. ${outcome.report?.summary || ''}`, ...outcome.reasons,
-        ...(outcome.run ? [`Mr. Mak ran \`${outcome.run.command}\` on ${qa.branch} (exit ${outcome.run.exitCode}). Log: ${qa.files.run}`] : []),
-        'Fix only what makes these tests fail, on the story branch (keep the tester\'s tests and everything else identical), commit, and reply with each fix and the passing command output. The review and the tests run again.'];
+      const lines = [T('Acceptance tests round {round} of "{title}" failed.', { round: qa.round, title: story.title }) + ` ${outcome.report?.summary || ''}`, ...outcome.reasons,
+        ...(outcome.run ? [T('Mr. Mak ran `{command}` on {branch} (exit {code}). Log: {log}', { command: outcome.run.command, branch: qa.branch, code: outcome.run.exitCode, log: qa.files.run })] : []),
+        T('Fix only what makes these tests fail, on the story branch (keep the tester\'s tests and everything else identical), commit, and reply with each fix and the passing command output. The review and the tests run again.')];
       try { this.sessions.input(story.chatId, lines.join('\n'), { coordinator: true, submit: true }); qa.sent = true; } catch { qa.sent = false; }
     }
     await this.scrum.save();

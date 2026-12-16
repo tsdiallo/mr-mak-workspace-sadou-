@@ -1,4 +1,4 @@
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { readJson, saveJson } from './util.mjs';
@@ -98,6 +98,7 @@ export class Scrum {
       description: data.description === undefined ? existing?.description || '' : text(data.description, 4000, 'Description'),
       acceptance: data.acceptance === undefined ? existing?.acceptance || [] : list(data.acceptance, 'Acceptance criteria'),
       points, sprintId, status, cwd, testCommand, updatedAt: at,
+      ...(!existing && typeof data.from === 'string' && this.board.stories.some(item => item.id === data.from) ? { from: data.from } : {}),
     };
     story.doneAt = status === 'done' ? existing?.doneAt || at : null;
     // A merge that skipped the gate stays visible on the story and in the retro.
@@ -169,19 +170,60 @@ export class Scrum {
   }
   async setDone(items) { this.board.definitionOfDone = list(items, 'Definition of Done'); await this.save(); return this.board.definitionOfDone; }
 
-  brief(story, harness = null) {
-    const lines = [`# ${story.title}`, '', story.description || '_No description._', '', '## Acceptance criteria', '',
+  brief(story, harness = null, later = null) {
+    const fr = this.language() === 'fr';
+    const dod = (harness?.definitionOfDone?.length ? harness.definitionOfDone : this.board.definitionOfDone).map(item => `- ${item}`);
+    const branch = story.branch || branchFor(story), base = story.base || this.board.settings.baseBranch || 'main';
+    const test = harness?.commands?.test;
+    const lines = fr ? [`# ${story.title}`, '', story.description || '_Pas de description._', '', '## Critères d\'acceptation', '',
+      ...(story.acceptance.length ? story.acceptance.map(item => `- [ ] ${item}`) : ['- _Aucun critère écrit : proposez-en avant de commencer._']),
+      '', '## Definition of Done', '', ...dod,
+      ...(harness ? ['', '## Harness du projet', '', `Suivez \`AGENTS.md\` (les règles de chaque agent ici) et lisez d'abord \`memory/\` avec la skill project-memory. Lancez ${test ? `\`${test}\`` : 'la commande de tests'} avant de finir, et ajoutez à memory/ ce que vous avez appris.`] : []),
+      '', '## Branche', '', `Travaillez sur la branche \`${branch}\`, créée depuis \`${base}\` si elle n'existe pas. Committez-y votre travail sans le fusionner : un relecteur indépendant lit le diff de la branche au regard des critères, puis la personne fusionne. Si un connecteur GitHub ou GitLab est disponible, vous pouvez ouvrir une merge request en brouillon.`,
+      '', '## Comment travailler', '',
+      '- Commencez votre première réponse en reformulant le but et les critères en deux lignes, sans ajouter d\'idées.',
+      '- Livrez d\'abord la plus petite version utilisable de bout en bout, puis complétez-la.',
+      ...(later ? [`- Les idées hors des critères ne vont pas dans la branche : ajoutez-les, une par ligne commençant par « - », dans \`${later}\`. Mr. Mak les verse au backlog.`] : ['- Les idées hors des critères ne vont pas dans la branche : listez-les sous « Plus tard ».']),
+      '- Tranchez les détails vous-même avec des valeurs par défaut sensées. Ne posez à la personne que les questions de fond, après avoir cherché vous-même.',
+      '- Prouvez ce que vous affirmez : les commandes lancées et leur sortie, les fichiers, les tests. N\'écrivez jamais « fait » sans preuve.',
+      '- Méthode complète : skill `methode-prompting-poteto`.',
+      '', '## Quand vous avez fini', '', 'Répondez avec : ce qui a changé, la preuve de chaque critère, ce qui reste ouvert, et les idées notées pour plus tard.', '']
+      : [`# ${story.title}`, '', story.description || '_No description._', '', '## Acceptance criteria', '',
       ...(story.acceptance.length ? story.acceptance.map(item => `- [ ] ${item}`) : ['- _None written yet: propose some before starting._']),
-      '', '## Definition of Done', '', ...(harness?.definitionOfDone?.length ? harness.definitionOfDone : this.board.definitionOfDone).map(item => `- ${item}`),
-      ...(harness ? ['', '## Project harness', '', `Follow \`AGENTS.md\` (the rules every agent follows here) and read \`memory/\` first with the project-memory skill. Run \`${harness.commands?.test || 'the test command'}\` before you finish, and add what you learned to memory/.`] : []),
-      '', '## Branch', '', `Work on the branch \`${story.branch || branchFor(story)}\`, created from \`${story.base || this.board.settings.baseBranch || 'main'}\` if it does not exist. Commit your work there and do not merge it: an independent reviewer reads the branch diff against its acceptance criteria, then the person merges. If a GitHub or GitLab connector is available, you may open a draft merge request.`,
+      '', '## Definition of Done', '', ...dod,
+      ...(harness ? ['', '## Project harness', '', `Follow \`AGENTS.md\` (the rules every agent follows here) and read \`memory/\` first with the project-memory skill. Run ${test ? `\`${test}\`` : 'the test command'} before you finish, and add what you learned to memory/.`] : []),
+      '', '## Branch', '', `Work on the branch \`${branch}\`, created from \`${base}\` if it does not exist. Commit your work there and do not merge it: an independent reviewer reads the branch diff against its acceptance criteria, then the person merges. If a GitHub or GitLab connector is available, you may open a draft merge request.`,
       '', '## How to work', '',
       '- Start your first reply by restating the goal and the criteria in two lines, without adding ideas.',
-      '- Build the smallest usable version end to end first, then complete it. Ideas beyond the criteria go in a "Later" list, not in the branch.',
+      '- Build the smallest usable version end to end first, then complete it.',
+      ...(later ? [`- Ideas beyond the criteria stay out of the branch: add them, one per line starting with "- ", to \`${later}\`. Mr. Mak moves them to the backlog.`] : ['- Ideas beyond the criteria stay out of the branch: list them under "Later".']),
       '- Settle details yourself with sensible defaults. Ask the person only questions of substance, after you have looked yourself.',
       '- Prove what you claim: the commands you ran and their output, the files, the tests. Never write "done" without proof.',
-      '', '## When you finish', '', 'Reply with: what changed, the proof for each criterion, what is left open, and the "Later" list.', ''];
+      '- Full method: the `methode-prompting-poteto` skill.',
+      '', '## When you finish', '', 'Reply with: what changed, the proof for each criterion, what is left open, and the ideas noted for later.', ''];
     return lines.join('\n');
+  }
+  laterTemplate() {
+    return this.language() === 'fr'
+      ? '# Plus tard\n\n<!-- Une idée par ligne, commençant par « - ». Mr. Mak les verse au backlog à la fin de chaque tour. -->\n'
+      : '# Later\n\n<!-- One idea per line, starting with "- ". Mr. Mak moves them to the backlog at the end of each turn. -->\n';
+  }
+  // Ideas the developer kept out of the branch become backlog stories.
+  async harvestLater(story) {
+    if (!story.later) return [];
+    const file = path.join(this.repo, story.later);
+    const text = await readFile(file, 'utf8').catch(() => '');
+    const ideas = [...new Set(text.split(/\r?\n/).map(line => /^\s*(?:[-*]|\d+[.)])\s+(.+)$/.exec(line)?.[1]?.trim()).filter(Boolean))].slice(0, 10);
+    const created = [];
+    for (const idea of ideas) {
+      const title = idea.replace(/\s+/g, ' ').slice(0, 120);
+      if (this.board.stories.some(item => item.title.toLowerCase() === title.toLowerCase())) continue;
+      const fr = this.language() === 'fr';
+      created.push(await this.saveStory({ title, description: fr ? `Idée notée pendant « ${story.title} ».` : `Idea noted while working on "${story.title}".`, status: 'backlog', cwd: story.cwd || null, from: story.id }));
+    }
+    if (ideas.length) await writeFile(file, this.laterTemplate());
+    if (created.length) { story.laterStories = [...(story.laterStories || []), ...created.map(item => item.id)].slice(-50); await this.save(); }
+    return created;
   }
   // Opens a chat that starts by reading the story's brief, and links it to the story.
   async start(id, { agent, effort, bypass = false } = {}) {
@@ -191,16 +233,21 @@ export class Scrum {
     const harness = await readHarness(story.cwd || this.repo);
     story.branch ||= branchFor(story); story.base ||= harness?.branches?.base || this.board.settings.baseBranch || 'main';
     const file = `scrum/stories/${local(this.now())}-${slug(story.title)}-${story.id.slice(0, 8)}.md`;
-    await mkdir(path.join(this.repo, 'scrum/stories'), { recursive: true });
-    await writeFile(path.join(this.repo, file), this.brief(story, harness));
     const elsewhere = story.cwd && path.resolve(story.cwd) !== path.resolve(this.repo);
-    const brief = elsewhere ? path.join(this.repo, file) : file;
+    const elsewhereFile = relative => elsewhere ? path.join(this.repo, relative) : relative;
+    await mkdir(path.join(this.repo, 'scrum/stories'), { recursive: true });
+    const later = file.replace(/\.md$/, '.later.md');
+    await writeFile(path.join(this.repo, later), this.laterTemplate());
+    await writeFile(path.join(this.repo, file), this.brief(story, harness, elsewhereFile(later)));
+    const brief = elsewhereFile(file);
     const session = await this.sessions.create({
       agent, effort, bypass: bypass === true, name: story.title.slice(0, 60), cwd: story.cwd || undefined, readDir: elsewhere ? this.repo : undefined,
-      initialPrompt: `Work on the user story in \`${brief}\`. Read it first, meet its acceptance criteria and Definition of Done, then reply with the summary it asks for.`,
+      initialPrompt: this.language() === 'fr'
+        ? `Travaillez sur la user story décrite dans \`${brief}\`. Lisez-la d'abord, remplissez ses critères d'acceptation et sa Definition of Done, puis répondez avec le résumé qu'elle demande.`
+        : `Work on the user story in \`${brief}\`. Read it first, meet its acceptance criteria and Definition of Done, then reply with the summary it asks for.`,
     });
     story.chats = [...(story.chats || []), { id: session.id, role: 'developer', agent }].slice(-30);
-    Object.assign(story, { branch: story.branch || branchFor(story), base: story.base || this.board.settings.baseBranch || 'main', chatId: session.id, brief: file, status: story.sprintId ? 'doing' : 'backlog', startedAt: story.startedAt || this.now().toISOString(), startedTurns: session.completionVersion || 0, updatedAt: this.now().toISOString() });
+    Object.assign(story, { branch: story.branch || branchFor(story), base: story.base || this.board.settings.baseBranch || 'main', chatId: session.id, brief: file, later, status: story.sprintId ? 'doing' : 'backlog', startedAt: story.startedAt || this.now().toISOString(), startedTurns: session.completionVersion || 0, updatedAt: this.now().toISOString() });
     await this.save();
     return { story: this.state().stories.find(item => item.id === id), session };
   }
@@ -210,6 +257,7 @@ export class Scrum {
     if ((session.completionVersion || 0) <= (story.startedTurns || 0)) return;
     story.status = 'review'; story.updatedAt = this.now().toISOString();
     await this.save();
+    await this.harvestLater(story).catch(() => []);
     // An independent reviewer reads the branch as soon as the developer hands it over.
     if (this.reviews && this.board.settings.autoReview !== false) {
       try { await this.reviews.start(story.id); }

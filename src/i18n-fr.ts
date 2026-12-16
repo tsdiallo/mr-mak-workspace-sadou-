@@ -356,4 +356,9 @@ export const fr: Record<string, string> = {
   "Adds what is missing (AGENTS.md, harness.json, memory/, skills, .gitignore lines). Existing files are never overwritten.": "Ajoute ce qui manque (AGENTS.md, harness.json, memory/, skills, lignes .gitignore). Les fichiers existants ne sont jamais écrasés.",
   "Create": "Créer",
   "Equip": "Équiper",
+  "Open brief": "Ouvrir le brief",
+  "blocker": "bloquant",
+  "major": "majeur",
+  "minor": "mineur",
+  "Rounds: {list}": "Tours : {list}",
 }

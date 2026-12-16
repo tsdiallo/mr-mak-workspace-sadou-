@@ -40,14 +40,27 @@ On the Scrum board, press **Project**:
 - Agents record conventions, pitfalls and decisions with the
   `project-memory` skill, in the same change as the code.
 
+## Language
+
+With Mr. Mak set to French, everything it writes for the agents and the
+project is French: `AGENTS.md`, `CLAUDE.md`, `memory/`, the Definition of Done
+in `harness.json` (which also records `"language": "fr"`), the developer,
+reviewer and tester briefs, their first prompt, the corrections sent back, the
+harness check findings and `memory/delivered.md`. JSON keys and verdict values
+stay as they are (`approve`, `changes`, `pass`, `fail`).
+
 ## Working method
 
 Every agent follows the `methode-prompting-poteto` skill (in French). Mr. Mak
 applies it in its own messages:
 
 - **Developer brief**: restate the goal and criteria first, smallest usable
-  version end to end, details settled with defaults, extra ideas in a "Later"
-  list, nothing "done" without proof.
+  version end to end, details settled with defaults, nothing "done" without
+  proof.
+- **Later list**: each story gets a `….later.md` file next to its brief. The
+  developer writes ideas beyond the criteria there, one per line starting with
+  `- `. When the turn ends, Mr. Mak adds each new idea to the backlog (same
+  project, linked to the story) and empties the list.
 - **Review corrections**: "change only what this review names, keep everything
   else identical", with the proof for each point.
 - **Verdicts and test reports**: criteria are met only with evidence (file and
