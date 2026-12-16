@@ -10,8 +10,8 @@ import './scrum.css'
 type Status = 'backlog' | 'todo' | 'doing' | 'review' | 'done'
 type Chat = { id: string; name?: string; agent?: string; status?: string; activity?: string | null; attention?: boolean; missing?: boolean }
 type Story = { id: string; title: string; description: string; acceptance: string[]; points: number | null; sprintId: string | null; status: Status; chatId: string | null; brief: string | null; chat: Chat | null; updatedAt: string }
-type Sprint = { id: string; name: string; goal: string; start: string | null; end: string | null; status: 'planned' | 'active' | 'closed' }
-type Board = { sprints: Sprint[]; stories: Story[]; definitionOfDone: string[]; activeSprintId: string | null }
+type Sprint = { id: string; name: string; goal: string; start: string | null; end: string | null; status: 'planned' | 'active' | 'closed'; retro?: string; velocity?: number }
+type Board = { sprints: Sprint[]; stories: Story[]; definitionOfDone: string[]; activeSprintId: string | null; settings?: { dailyTime: string | null }; root?: string }
 type Draft = { id?: string; title: string; description: string; acceptance: string; points: string; sprintId: string }
 
 const columns: { id: Status; label: string }[] = [
@@ -34,9 +34,9 @@ export default function ScrumPanel({ onClose }: { onClose: () => void }) {
   const [agent, setAgent] = useState<'claude' | 'codex'>('claude')
   const [dragging, setDragging] = useState('')
   const [error, setError] = useState('')
-  const [daily, setDaily] = useState<{ markdown: string; path: string } | null>(null)
+  const [doc, setDoc] = useState<{ title: string; markdown: string; path: string } | null>(null)
   const refresh = useCallback(async () => {
-    try { setBoard(await api<Board>('/scrum')); setError('') } catch (error) { setError(message(error)) }
+    try { setBoard(await api<Board>('/scrum')) } catch (error) { setError(message(error)) }
   }, [])
   useEffect(() => {
     void Promise.resolve().then(refresh)
@@ -62,12 +62,22 @@ export default function ScrumPanel({ onClose }: { onClose: () => void }) {
     event.preventDefault(); if (!sprintDraft) return
     await run(async () => { const saved = await api<Sprint>('/scrum/sprints', sprintDraft); setSprintId(saved.id) }); setSprintDraft(null)
   }
-  const writeDaily = () => run(async () => setDaily(await api<{ markdown: string; path: string }>('/scrum/daily', {})))
-  const openDaily = () => { if (daily) api<Preview>(`/preview?path=${encodeURIComponent(daily.path)}`).then(preview => { setPreview(preview); setDaily(null); onClose() }).catch(error => setError(message(error))) }
+  const writeDaily = () => run(async () => setDoc({ title: 'Daily', ...await api<{ markdown: string; path: string }>('/scrum/daily', {}) }))
+  const full = (relative: string) => board?.root ? `${board.root}/${relative}` : relative
+  const openDoc = () => { if (doc?.path) api<Preview>(`/preview?path=${encodeURIComponent(full(doc.path))}`).then(preview => { setPreview(preview); setDoc(null); onClose() }).catch(error => setError(message(error))) }
+  const showRetro = (item: Sprint) => run(async () => {
+    if (item.retro) { const file = await api<Preview>(`/preview?path=${encodeURIComponent(full(item.retro))}`); setDoc({ title: 'Retro', markdown: file.text || '', path: item.retro }); return }
+    setDoc({ title: 'Retro preview', markdown: (await api<{ markdown: string }>(`/scrum/retro?sprint=${encodeURIComponent(item.id)}`)).markdown, path: '' })
+  })
+  const closeSprint = (item: Sprint) => {
+    if (!window.confirm(`Close ${item.name}? Its retro is written and unfinished stories return to the backlog.`)) return
+    void run(async () => { const closed = await api<Sprint>('/scrum/sprints', { id: item.id, status: 'closed' }); await showRetro(closed) })
+  }
   const start = (story: Story) => run(async () => { await api('/scrum/stories/start', { id: story.id, agent }); windowAction('chats') })
   const openChat = (story: Story) => { if (story.chatId) { selectChat(story.chatId); windowAction('chats') } }
   const points = (status?: Status) => shown('todo').concat(shown('doing'), shown('review'), shown('done')).filter(item => !status || item.status === status).reduce((sum, item) => sum + (item.points || 0), 0)
-  const total = points(), done = points('done')
+  const closedSprint = sprint?.status === 'closed' && sprint.velocity != null
+  const total = closedSprint ? (sprint as Sprint & { committed?: number }).committed ?? points() : points(), done = closedSprint ? sprint!.velocity! : points('done')
 
   return <div className="files-panel scrum-panel"><header><h2>Scrum</h2><div>
     <label className="scrum-agent" title="Agent for new story chats"><span>Agent</span><select aria-label="Agent for story chats" value={agent} onChange={event => setAgent(event.target.value as 'claude' | 'codex')}><option value="claude">Claude</option><option value="codex">Codex</option></select></label>
@@ -86,7 +96,8 @@ export default function ScrumPanel({ onClose }: { onClose: () => void }) {
         : <div className="scrum-sprint-info"><strong>Plan a sprint to start working</strong><small>Stories wait in the backlog until a sprint takes them.</small></div>}
       <div className="scrum-sprint-actions">
         {sprint && sprint.status !== 'active' && sprint.status !== 'closed' && <button className="desk-secondary" onClick={() => void run(() => api('/scrum/sprints', { id: sprint.id, status: 'active' }))}>Start sprint</button>}
-        {sprint?.status === 'active' && <button className="desk-secondary" onClick={() => void run(() => api('/scrum/sprints', { id: sprint.id, status: 'closed' }))}>Close sprint</button>}
+        {sprint && <button className="desk-secondary" onClick={() => void showRetro(sprint)}>Retro</button>}
+        {sprint?.status === 'active' && <button className="desk-secondary" onClick={() => closeSprint(sprint)}>Close sprint</button>}
         {sprint && <button className="desk-secondary" onClick={() => setSprintDraft(sprint)}>Edit</button>}
         <button className="desk-secondary" onClick={() => setSprintDraft({ name: '', goal: '', start: '', end: '' })}><Icon name="plus" size={14} /> Sprint</button>
       </div>
@@ -107,8 +118,11 @@ export default function ScrumPanel({ onClose }: { onClose: () => void }) {
         </article> })}
       {!shown(column.id).length && <p className="scrum-empty">{column.id === 'backlog' ? 'Add stories with + Story.' : 'Drop a story here.'}</p>}
     </section>)}</div>
-    <details className="scrum-dod"><summary>Definition of Done · {board?.definitionOfDone.length || 0} items</summary>
+    <details className="scrum-dod"><summary>Definition of Done · {board?.definitionOfDone.length || 0} items · Daily {board?.settings?.dailyTime ? `at ${board.settings.dailyTime}` : 'off'}</summary>
       <DefinitionOfDone items={board?.definitionOfDone || []} onSave={items => void run(() => api('/scrum/done', { items }))} />
+      <label className="scrum-daily-time"><input type="checkbox" checked={!!board?.settings?.dailyTime} onChange={event => void run(() => api('/scrum/settings', { dailyTime: event.target.checked ? '09:00' : null }))} /> Write the daily automatically at
+        <input type="time" aria-label="Daily time" disabled={!board?.settings?.dailyTime} value={board?.settings?.dailyTime || '09:00'} onChange={event => { if (/^\d\d:\d\d$/.test(event.target.value)) void run(() => api('/scrum/settings', { dailyTime: event.target.value })) }} />
+        <small>while Mr. Mak runs; paired phones get a notification.</small></label>
     </details>
     {draft && <div className="scrum-modal" role="dialog" aria-label={draft.id ? 'Edit story' : 'New story'}><form onSubmit={event => void saveStory(event)}>
       <h3>{draft.id ? 'Edit story' : 'New story'}</h3>
@@ -119,8 +133,8 @@ export default function ScrumPanel({ onClose }: { onClose: () => void }) {
         <label>Sprint<select value={draft.sprintId} onChange={event => setDraft({ ...draft, sprintId: event.target.value })}><option value="">Backlog</option>{board?.sprints.filter(item => item.status !== 'closed').map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label></div>
       <footer>{draft.id && <button type="button" className="scrum-delete" onClick={() => { const id = draft.id; setDraft(null); void run(() => api('/scrum/stories/remove', { id })) }}>Delete</button>}<span /><button type="button" className="desk-secondary" onClick={() => setDraft(null)}>Cancel</button><button className="desk-primary">Save</button></footer>
     </form></div>}
-    {daily && <div className="scrum-modal" role="dialog" aria-label="Daily"><div className="scrum-daily"><div className="scrum-daily-body"><ReactMarkdown remarkPlugins={[remarkGfm]}>{daily.markdown}</ReactMarkdown></div>
-      <footer><small>Saved in {daily.path}</small><span /><button type="button" className="desk-secondary" onClick={openDaily}>Open file</button><button type="button" className="desk-primary" onClick={() => setDaily(null)}>Close</button></footer></div></div>}
+    {doc && <div className="scrum-modal" role="dialog" aria-label={doc.title}><div className="scrum-daily"><div className="scrum-daily-body"><ReactMarkdown remarkPlugins={[remarkGfm]}>{doc.markdown}</ReactMarkdown></div>
+      <footer><small>{doc.path ? `Saved in ${doc.path}` : 'Preview · written when the sprint closes'}</small><span />{doc.path && <button type="button" className="desk-secondary" onClick={openDoc}>Open file</button>}<button type="button" className="desk-primary" onClick={() => setDoc(null)}>Close</button></footer></div></div>}
     {sprintDraft && <div className="scrum-modal" role="dialog" aria-label={sprintDraft.id ? 'Edit sprint' : 'New sprint'}><form onSubmit={event => void saveSprint(event)}>
       <h3>{sprintDraft.id ? 'Edit sprint' : 'New sprint'}</h3>
       <label>Name<input autoFocus maxLength={80} value={sprintDraft.name || ''} onChange={event => setSprintDraft({ ...sprintDraft, name: event.target.value })} placeholder={`Sprint ${(board?.sprints.length || 0) + 1}`} /></label>

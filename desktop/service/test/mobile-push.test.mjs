@@ -87,6 +87,15 @@ test('with details on, a waiting chat names its question and command; off, only 
   assert.deepEqual(sent.map(item => item.payload.body), ['Waiting for you', 'Allow command? · $ npm install three', 'Waiting for you']);
 });
 
+test('an announcement opens a view on the phone, not a chat', async t => {
+  const { gateway, request, pair, sent } = await fixture(t), phone = await pair('Pixel');
+  await request('/push', { subscription: subscription() }, phone.cookie);
+  const local = gateway.origin; gateway.origin = TAILNET;
+  try { await gateway.push.announce({ title: 'Daily', body: '2 done · 1 in progress', view: 'scrum' }); } finally { gateway.origin = local; }
+  assert.deepEqual(sent.map(item => item.payload), [{ title: 'Daily', body: '2 done · 1 in progress', view: 'scrum' }]);
+  assert.equal(sent[0].options.topic, 'viewscrum'); assert.equal(sent[0].options.urgency, 'normal');
+});
+
 test('a finished turn notifies once; a chat marked unread by hand does not', async t => {
   const { gateway, sessions, request, pair, sent, map, hud } = await fixture(t), phone = await pair('Pixel');
   await request('/push', { subscription: subscription() }, phone.cookie);

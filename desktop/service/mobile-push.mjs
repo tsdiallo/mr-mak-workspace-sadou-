@@ -78,6 +78,11 @@ export class MobilePush {
     try { return promptSummary(terminalPrompt((await this.gateway.sessions.read(session.id, 60))?.screen)) || body; }
     catch { return body; }
   }
+  // A notice that opens a view rather than a chat, such as the morning daily.
+  announce({ title, body, view }) {
+    if (!this.gateway.active) return Promise.resolve();
+    return this.notify({ id: null, name: title, view }, body).catch(error => console.error(`Phone notification failed: ${error.message}`));
+  }
   // The phones allowed to sign in now. A subscription left by an expired or idle
   // device is dropped instead of kept for a phone that can no longer open the chat.
   recipients() {
@@ -97,9 +102,9 @@ export class MobilePush {
     if (devices.length && this.gateway.origin.startsWith('https://')) {
       const { publicKey, privateKey } = await this.keys();
       const title = String(session.name || 'Mr. Mak').replace(/[\x00-\x1f\x7f]/g, ' ').trim().slice(0, 80) || 'Mr. Mak';
-      const payload = JSON.stringify({ title, body, chat: session.id });
+      const payload = JSON.stringify(session.view ? { title, body, view: session.view } : { title, body, chat: session.id });
       // A newer notice for the same chat replaces one the push service still holds.
-      const options = { TTL: 3600, urgency: 'high', timeout: 15000, vapidDetails: { subject: this.gateway.origin, publicKey, privateKey }, ...(uuid(session.id) ? { topic: session.id.replaceAll('-', '') } : {}) };
+      const options = { TTL: 3600, urgency: session.view ? 'normal' : 'high', timeout: 15000, vapidDetails: { subject: this.gateway.origin, publicKey, privateKey }, ...(uuid(session.id) ? { topic: session.id.replaceAll('-', '') } : session.view ? { topic: `view${session.view}` } : {}) };
       await Promise.all(devices.map(async device => {
         try { await this.send(device.push, payload, options); }
         catch (error) {

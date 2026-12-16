@@ -404,6 +404,26 @@ test('a phone chat ignores the desktop bypass default and follows its own switch
   assert.deepEqual(created, [false, true]);
 });
 
+test('a phone reads the board, moves stories and starts one with its own bypass switch', async t => {
+  const { inventory } = await import('../agents.mjs');
+  const agent = inventory().find(item => ['claude', 'codex'].includes(item.id) && item.available);
+  if (!agent) { t.skip('No Claude or Codex CLI is installed on this machine.'); return; }
+  const { Scrum } = await import('../scrum.mjs');
+  const { gateway, request, pair, repo, session } = await fixture(t), device = await pair();
+  const created = []; const sessions = new EventEmitter();
+  sessions.get = () => session; sessions.create = async options => { created.push(options); return { ...session, id: randomUUID(), completionVersion: 0 }; };
+  gateway.scrum = await new Scrum({ repo, sessions }).init(); t.after(() => gateway.scrum.close());
+  const sprint = await gateway.scrum.saveSprint({ status: 'active' });
+  const story = await gateway.scrum.saveStory({ title: 'Phone story', sprintId: sprint.id });
+  assert.equal((await request('/scrum', undefined, device.cookie)).data.stories[0].title, 'Phone story');
+  assert.equal((await request('/scrum/move', { id: story.id, status: 'review' }, device.cookie)).data.status, 'review');
+  gateway.settings = () => ({ defaultBypass: true });
+  assert.equal((await request('/scrum/start', { id: story.id, agent: agent.id }, device.cookie)).status, 201);
+  assert.equal(created[0].bypass, false, 'the desktop bypass never reaches a phone-started story');
+  assert.match((await request('/scrum/daily', undefined, device.cookie)).data.markdown, /# Daily/);
+  assert.equal((await request('/scrum', undefined)).status, 401, 'an unpaired browser reads nothing');
+});
+
 test('report list carries a valid cover, phase and progress, and drops anything that cannot be drawn', async t => {
   const { gateway, pair, request, repo } = await fixture(t), device = await pair();
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jvWQAAAAASUVORK5CYII=', 'base64');

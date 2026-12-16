@@ -179,7 +179,7 @@ export async function createService({ repo, uiDir, stateDir, token = secret(), n
   coordinator.on('state', state => broadcast('coordinator-state', { state }));
   coordinator.on('result', operation => broadcast('coordinator-result', { operation }));
   coordinator.on('error-detail', error => broadcast('service-error', { error }));
-  const scrum = await new Scrum({ repo, sessions, changed: board => broadcast('scrum', { board }) }).init();
+  const scrum = await new Scrum({ repo, sessions, changed: board => { broadcast('scrum', { board }); mobile?.broadcast?.({ type: 'scrum' }); }, announce: value => mobile?.push.announce(value) }).init();
   sessions.on('session', session => { broadcast('session', { session }); integrations.publish('session', { event: session.status, session }).catch(() => {}); });
   sessions.on('screen-cleared', ({ id }) => broadcast('screen-cleared', { id }));
   sessions.on('service-error', error => broadcast('service-error', { error: publicError(error) }));
@@ -255,6 +255,9 @@ export async function createService({ repo, uiDir, stateDir, token = secret(), n
           }
           if (method === 'POST' && url.pathname === '/api/scrum/sprints') return json(response, 200, await scrum.saveSprint(data));
           if (method === 'POST' && url.pathname === '/api/scrum/done') return json(response, 200, await scrum.setDone(data.items));
+          if (method === 'POST' && url.pathname === '/api/scrum/settings') return json(response, 200, await scrum.setSettings(data));
+          if (method === 'GET' && url.pathname === '/api/scrum/retro') return json(response, 200, scrum.retro(url.searchParams.get('sprint')));
+          if (method === 'POST' && url.pathname === '/api/scrum/retro') return json(response, 200, await scrum.saveRetro(data.sprintId));
           throw Object.assign(new Error('Not found'), { status: 404 });
         }
         if (method === 'GET' && url.pathname === '/api/bootstrap') {
@@ -488,7 +491,7 @@ export async function createService({ repo, uiDir, stateDir, token = secret(), n
   });
   const origin = await listen(server);
   files.uiOrigin = origin;
-  mobile = await new MobileGateway({ ...mobileOptions, transcripts, readAloud, dictation, chooseDictation, repo, uiDir, stateDir, sessions, attachments, closeChat, settings: () => settings, changed: state => broadcast('mobile-state', { mobile: state }) }).init();
+  mobile = await new MobileGateway({ ...mobileOptions, scrum, transcripts, readAloud, dictation, chooseDictation, repo, uiDir, stateDir, sessions, attachments, closeChat, settings: () => settings, changed: state => broadcast('mobile-state', { mobile: state }) }).init();
   const wss = new WebSocketServer({ noServer: true, maxPayload: 128 * 1024 });
   server.on('upgrade', (request, socket, head) => {
     const url = new URL(request.url, origin);
@@ -531,7 +534,7 @@ export async function createService({ repo, uiDir, stateDir, token = secret(), n
       async close() {
         if (closing) return; closing = true; mcp.close(); nativeSettings.close(); await files.writes.catch(() => {});
       watcher?.close(); clearTimeout(restoreTimer); coordinator.close(); clearTimeout(settingsTimer); await saveSettings(); await transcriptSave; await quick.saves; await workspace.writes;
-      dictation.close(); await mobile.close();
+      dictation.close(); scrum.close(); await mobile.close();
       for (const ws of wss.clients) ws.terminate();
       wss.close(); await sessions.close();
       server.closeAllConnections(); contentServer.closeAllConnections();

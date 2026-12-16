@@ -36,17 +36,22 @@ const slug = value => value.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/
 const local = date => new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 
 export class Scrum {
-  constructor({ repo, sessions, changed = () => {}, now = () => new Date() }) {
-    Object.assign(this, { repo, sessions, changed, now });
+  constructor({ repo, sessions, changed = () => {}, announce = async () => {}, now = () => new Date() }) {
+    Object.assign(this, { repo, sessions, changed, announce, now });
     this.file = path.join(repo, 'scrum/board.json');
     this.saves = Promise.resolve();
   }
   async init() {
     const saved = await readJson(this.file, null);
-    this.board = { version: 1, sprints: [], stories: [], definitionOfDone: DEFAULT_DONE, ...(saved || {}) };
+    this.board = { version: 1, sprints: [], stories: [], definitionOfDone: DEFAULT_DONE, settings: { dailyTime: '09:00' }, lastDaily: null, ...(saved || {}) };
+    this.board.settings = { dailyTime: '09:00', ...this.board.settings };
     // A finished turn in a story's chat hands the story to review.
     this.sessions.on?.('session', session => { void this.finished(session).catch(() => {}); });
+    // The daily writes itself once a day at the chosen time, while the app runs.
+    this.timer = setInterval(() => { void this.tick().catch(() => {}); }, 60000); this.timer.unref?.();
     return this;
+  }
+  close() { clearInterval(this.timer);
   }
   save() {
     this.saves = this.saves.catch(() => {}).then(() => saveJson(this.file, this.board));
@@ -61,7 +66,7 @@ export class Scrum {
   }
   state() {
     const active = this.board.sprints.find(sprint => sprint.status === 'active') || null;
-    return { ...this.board, activeSprintId: active?.id || null, stories: this.board.stories.map(story => ({ ...story, chat: this.chat(story.chatId) })) };
+    return { ...this.board, root: this.repo, activeSprintId: active?.id || null, stories: this.board.stories.map(story => ({ ...story, chat: this.chat(story.chatId) })) };
   }
   story(id) { return this.board.stories.find(item => item.id === id) || fail('Story not found.', 404); }
 
@@ -86,6 +91,9 @@ export class Scrum {
       points, sprintId, status, updatedAt: at,
     };
     story.doneAt = status === 'done' ? existing?.doneAt || at : null;
+    if (status === 'doing' && !story.startedAt) story.startedAt = at;
+    // A story sent back from review counts as rework in the retro.
+    if (existing?.status === 'review' && ['todo', 'doing'].includes(status)) story.reworks = (existing.reworks || 0) + 1;
     if (existing) Object.assign(existing, story); else this.board.stories.push(story);
     await this.save();
     return this.state().stories.find(item => item.id === story.id);
@@ -110,9 +118,26 @@ export class Scrum {
     };
     if (sprint.start && sprint.end && sprint.end < sprint.start) fail('A sprint ends after it starts.');
     // One active sprint at a time: starting one closes the previous.
-    if (status === 'active') for (const other of this.board.sprints) if (other.id !== sprint.id && other.status === 'active') other.status = 'closed';
+    // It goes through the full close, so the previous sprint gets its retro too.
+    if (status === 'active') for (const other of this.board.sprints) if (other.id !== sprint.id && other.status === 'active') await this.saveSprint({ id: other.id, status: 'closed' });
+    const closing = status === 'closed' && existing?.status !== 'closed';
     if (existing) Object.assign(existing, sprint); else this.board.sprints.push(sprint);
-    await this.save(); return sprint;
+    const saved = existing || sprint;
+    if (closing) {
+      // The retro reads the sprint as it ended; unfinished stories then return to the backlog.
+      const retro = await this.saveRetro(saved.id);
+      saved.retro = retro.path; saved.closedAt = this.now().toISOString();
+      saved.velocity = retro.points.done; saved.committed = retro.points.total;
+      for (const story of this.board.stories) if (story.sprintId === saved.id && story.status !== 'done') Object.assign(story, { sprintId: null, status: 'backlog', carriedFrom: saved.id, updatedAt: this.now().toISOString() });
+    }
+    await this.save(); return saved;
+  }
+  async setSettings(data) {
+    if (data.dailyTime !== undefined) {
+      if (data.dailyTime !== null && (typeof data.dailyTime !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(data.dailyTime))) fail('The daily time uses HH:MM, or null to turn it off.');
+      this.board.settings.dailyTime = data.dailyTime;
+    }
+    await this.save(); return this.board.settings;
   }
   async setDone(items) { this.board.definitionOfDone = list(items, 'Definition of Done'); await this.save(); return this.board.definitionOfDone; }
 
@@ -135,7 +160,7 @@ export class Scrum {
       agent, effort, bypass: bypass === true, name: story.title.slice(0, 60),
       initialPrompt: `Work on the user story in \`${file}\`. Read it first, meet its acceptance criteria and Definition of Done, then reply with the summary it asks for.`,
     });
-    Object.assign(story, { chatId: session.id, brief: file, status: story.sprintId ? 'doing' : 'backlog', startedTurns: session.completionVersion || 0, updatedAt: this.now().toISOString() });
+    Object.assign(story, { chatId: session.id, brief: file, status: story.sprintId ? 'doing' : 'backlog', startedAt: story.startedAt || this.now().toISOString(), startedTurns: session.completionVersion || 0, updatedAt: this.now().toISOString() });
     await this.save();
     return { story: this.state().stories.find(item => item.id === id), session };
   }
@@ -176,5 +201,55 @@ export class Scrum {
     await mkdir(path.join(this.repo, 'scrum/daily'), { recursive: true });
     await writeFile(path.join(this.repo, file), daily.markdown);
     return { ...daily, path: file };
+  }
+
+  // The retro: what the sprint committed and delivered, rework, cycle time,
+  // velocity across sprints, and the three questions the team answers.
+  retro(sprintId) {
+    const sprint = this.board.sprints.find(item => item.id === sprintId) || fail('Sprint not found.', 404);
+    const stories = this.board.stories.filter(item => item.sprintId === sprint.id);
+    const done = stories.filter(item => item.status === 'done'), open = stories.filter(item => item.status !== 'done');
+    const sum = items => items.reduce((total, item) => total + (item.points || 0), 0);
+    const points = { total: sum(stories), done: sum(done) };
+    const cycles = done.filter(item => item.startedAt && item.doneAt).map(item => (Date.parse(item.doneAt) - Date.parse(item.startedAt)) / 3600000);
+    const cycle = cycles.length ? cycles.reduce((a, b) => a + b, 0) / cycles.length : null;
+    const reworked = stories.filter(item => item.reworks);
+    const hours = value => value < 48 ? `${Math.round(value)} h` : `${(value / 24).toFixed(1)} days`;
+    const history = this.board.sprints.filter(item => item.status === 'closed' && item.id !== sprint.id && item.velocity != null).slice(-5);
+    const line = item => `- ${item.title}${item.points != null ? ` (${item.points} pts)` : ''}`;
+    const markdown = [
+      `# Retro · ${sprint.name}`, '',
+      sprint.goal ? `**Goal:** ${sprint.goal}` : '_No sprint goal was set._', '',
+      `${sprint.start || '…'} → ${sprint.end || '…'} · ${points.done} / ${points.total} points delivered${points.total ? ` (${Math.round(points.done / points.total * 100)} %)` : ''}`, '',
+      '## Delivered', '', ...(done.length ? done.map(line) : ['_Nothing reached Done._']), '',
+      '## Not finished · back to the backlog', '', ...(open.length ? open.map(line) : ['_Everything planned was delivered._']), '',
+      '## Signals', '',
+      `- Average cycle time: ${cycle == null ? 'not measured' : hours(cycle)}`,
+      `- Stories sent back from review: ${reworked.length}${reworked.length ? ` (${reworked.map(item => item.title).join(', ')})` : ''}`,
+      `- Velocity: ${points.done} points${history.length ? ` · previous sprints: ${history.map(item => `${item.name} ${item.velocity}`).join(', ')}` : ''}`, '',
+      '## What went well', '', '- ', '',
+      '## What to improve', '', '- ', '',
+      '## One action for the next sprint', '', '- ', '',
+    ].join('\n');
+    return { sprint: sprint.id, markdown, points, cycleHours: cycle, reworked: reworked.length, delivered: done.length, unfinished: open.length };
+  }
+  async saveRetro(sprintId) {
+    const retro = this.retro(sprintId), sprint = this.board.sprints.find(item => item.id === sprintId);
+    const file = `scrum/retro/${local(this.now())}-${slug(sprint.name)}.md`;
+    await mkdir(path.join(this.repo, 'scrum/retro'), { recursive: true });
+    await writeFile(path.join(this.repo, file), retro.markdown);
+    return { ...retro, path: file };
+  }
+  async tick() {
+    const time = this.board.settings?.dailyTime, now = this.now(), today = local(now);
+    if (!time || this.board.lastDaily === today || !this.board.stories.length) return null;
+    const clock = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    if (clock < time) return null;
+    this.board.lastDaily = today;
+    const daily = await this.saveDaily();
+    await this.save();
+    const { done, doing, blocked } = daily.counts;
+    await this.announce({ title: 'Daily', body: `${done} done · ${doing} in progress${blocked ? ` · ${blocked} waiting for you` : ''}`, view: 'scrum' });
+    return daily;
   }
 }

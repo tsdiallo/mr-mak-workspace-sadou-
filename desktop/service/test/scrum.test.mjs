@@ -12,7 +12,7 @@ async function fixture() {
   sessions.get = id => { const chat = chats.get(id); if (!chat) throw new Error('Chat not found'); return chat; };
   sessions.create = async options => { created.push(options); const chat = { id: `chat-${created.length}`, name: options.name, agent: options.agent, status: 'running', activity: 'working', completionVersion: 0 }; chats.set(chat.id, chat); return chat; };
   let clock = new Date('2026-12-17T09:00:00Z');
-  const scrum = await new Scrum({ repo, sessions, now: () => clock }).init();
+  const scrum = await new Scrum({ repo, sessions, now: () => clock }).init(); scrum.close();
   return { repo, sessions, chats, created, scrum, tick: ms => { clock = new Date(clock.getTime() + ms); } };
 }
 
@@ -40,6 +40,7 @@ test('activating a sprint closes the previous active one', async () => {
   const state = scrum.state();
   assert.equal(state.activeSprintId, second.id);
   assert.equal(state.sprints.find(item => item.id === first.id).status, 'closed');
+  assert.match(state.sprints.find(item => item.id === first.id).retro, /^scrum\/retro\//);
 });
 
 test('starting a story writes its brief, opens a linked chat, and a finished turn moves it to review', async () => {
@@ -82,4 +83,46 @@ test('the daily lists done, in progress, review and chats waiting for the person
   assert.match(daily.markdown, /## Blocked · waiting for you\n\n- Needs approval \(3 pts\) — chat: Needs approval/);
   const saved = await scrum.saveDaily();
   assert.equal(await readFile(path.join(repo, saved.path), 'utf8'), daily.markdown);
+});
+
+test('closing a sprint writes its retro, records velocity and returns unfinished stories to the backlog', async () => {
+  const { repo, scrum, tick } = await fixture();
+  const previous = await scrum.saveSprint({ name: 'Sprint 0', status: 'active' });
+  const early = await scrum.saveStory({ title: 'Warm-up', sprintId: previous.id, points: 2 });
+  await scrum.move(early.id, 'done'); await scrum.saveSprint({ id: previous.id, status: 'closed' });
+  const sprint = await scrum.saveSprint({ name: 'Sprint 1', goal: 'Ship export', status: 'active' });
+  const a = await scrum.saveStory({ title: 'Export', sprintId: sprint.id, points: 5 });
+  await scrum.move(a.id, 'doing'); tick(6 * 3600000); await scrum.move(a.id, 'review');
+  await scrum.move(a.id, 'doing'); tick(4 * 3600000); await scrum.move(a.id, 'done');
+  const b = await scrum.saveStory({ title: 'Import', sprintId: sprint.id, points: 3 });
+  const preview = scrum.retro(sprint.id);
+  assert.deepEqual(preview.points, { total: 8, done: 5 });
+  assert.equal(preview.cycleHours, 10); assert.equal(preview.reworked, 1);
+  assert.match(preview.markdown, /- Velocity: 5 points · previous sprints: Sprint 0 2/);
+  assert.match(preview.markdown, /## Not finished · back to the backlog\n\n- Import \(3 pts\)/);
+  const closed = await scrum.saveSprint({ id: sprint.id, status: 'closed' });
+  assert.equal(closed.velocity, 5); assert.equal(closed.committed, 8);
+  assert.match(await readFile(path.join(repo, closed.retro), 'utf8'), /# Retro · Sprint 1/);
+  const carried = scrum.story(b.id);
+  assert.equal(carried.status, 'backlog'); assert.equal(carried.sprintId, null); assert.equal(carried.carriedFrom, sprint.id);
+  assert.equal(scrum.story(a.id).sprintId, sprint.id, 'delivered work stays with its sprint');
+});
+
+test('the daily writes itself once a day after the chosen time and tells the phones', async () => {
+  const repo = await mkdtemp(path.join(os.tmpdir(), 'mrmak-scrum-tick-'));
+  const sessions = new EventEmitter(); sessions.get = () => { throw new Error('none'); };
+  const local = (h, m) => { const d = new Date(2026, 11, 17, h, m); return d; };
+  let clock = local(8, 59); const announced = [];
+  const scrum = await new Scrum({ repo, sessions, now: () => clock, announce: async value => announced.push(value) }).init();
+  scrum.close();
+  assert.equal(await scrum.tick(), null, 'an empty board sends nothing');
+  await scrum.saveStory({ title: 'Something' });
+  assert.equal(await scrum.tick(), null, 'before 09:00');
+  clock = local(9, 0);
+  const daily = await scrum.tick();
+  assert.equal(daily.path, 'scrum/daily/2026-12-17.md');
+  assert.deepEqual(announced, [{ title: 'Daily', body: '0 done · 0 in progress', view: 'scrum' }]);
+  clock = local(15, 0); assert.equal(await scrum.tick(), null, 'once a day');
+  await scrum.setSettings({ dailyTime: null }); clock = local(33, 0); assert.equal(await scrum.tick(), null, 'turned off');
+  await assert.rejects(scrum.setSettings({ dailyTime: '25:00' }), /HH:MM/);
 });

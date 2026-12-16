@@ -29,8 +29,8 @@ const DEVICE_IDLE_TTL = 30 * 24 * 60 * 60 * 1000;
 const send = (ws, value) => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(value)); };
 
 export class MobileGateway {
-  constructor({ repo, uiDir, stateDir, sessions, attachments, settings, changed, closeChat, transport = new TailscaleTransport(), dictation = new MobileDictation(repo), chooseDictation, readAloud = new LocalReadAloud(repo), transcripts = new ConversationTranscripts(), sendPush }) {
-    Object.assign(this, { repo, uiDir, sessions, attachments, settings, changed, closeChat, transport });
+  constructor({ repo, uiDir, stateDir, sessions, attachments, settings, changed, closeChat, scrum = null, transport = new TailscaleTransport(), dictation = new MobileDictation(repo), chooseDictation, readAloud = new LocalReadAloud(repo), transcripts = new ConversationTranscripts(), sendPush }) {
+    Object.assign(this, { repo, uiDir, sessions, attachments, settings, changed, closeChat, transport, scrum });
     this.file = path.join(stateDir, 'mobile-access.json');
     this.saves = Promise.resolve(); this.pending = new Map(); this.clients = new Set(); this.inflight = new Map(); this.uploads = new Map(); this.queues = new Map();
     this.transcripts = transcripts; this.conversationMedia = new ConversationMedia(); this.active = false; this.error = ''; this.origin = ''; this.rates = new Map();
@@ -322,6 +322,20 @@ export class MobileGateway {
           const image = await this.attachments.save(Buffer.concat(chunks), decodeURIComponent(request.headers['x-file-name'] || 'Phone image'));
           const id = randomUUID(); this.uploads.set(id, { ...image, deviceId: device.id, expires: Date.now() + 24 * 60 * 60 * 1000 });
           return json(response, 201, { id, name: image.name });
+        }
+        if (route.startsWith('/mobile/api/scrum')) {
+          // The board from the phone: read it, move stories, read the daily, start a story.
+          // Editing stories and sprints stays on the computer.
+          if (!this.scrum) fail('Not found', 404);
+          if (method === 'GET' && route === '/mobile/api/scrum') return json(response, 200, this.scrum.state());
+          if (method === 'GET' && route === '/mobile/api/scrum/daily') return json(response, 200, this.scrum.daily());
+          if (method === 'POST' && route === '/mobile/api/scrum/move') return json(response, 200, await this.scrum.move(data.id, data.status));
+          if (method === 'POST' && route === '/mobile/api/scrum/start') {
+            if (!inventory().some(item => item.id === data.agent && item.available)) fail('Choose an installed agent.');
+            const started = await this.scrum.start(data.id, { agent: data.agent, effort: this.settings().defaultEffort, bypass: this.settings().mobileBypass === true });
+            return json(response, 201, started);
+          }
+          fail('Not found', 404);
         }
         if (method === 'GET' && route === '/mobile/api/projects') return json(response, 200, await this.projects());
         if (method === 'POST' && route === '/mobile/api/sessions') {

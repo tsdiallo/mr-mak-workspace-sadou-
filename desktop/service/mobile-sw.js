@@ -16,14 +16,15 @@ self.addEventListener('push', event => {
   let data = {};
   try { data = event.data?.json() || {}; } catch { /* An unreadable push still tells the person to look. */ }
   const chat = typeof data.chat === 'string' && /^[a-f0-9-]{36}$/i.test(data.chat) ? data.chat : null;
-  event.waitUntil(self.registration.showNotification(typeof data.title === 'string' && data.title ? data.title.slice(0, 80) : 'Mr. Mak', { body: typeof data.body === 'string' && data.body ? data.body.slice(0, 120) : 'A chat is waiting for you.', tag: chat ? `chat-${chat}` : 'mrmak', renotify: true, icon: '/assets/mak-mobile-192.png', data: { chat } }));
+  const view = data.view === 'scrum' ? 'scrum' : null;
+  event.waitUntil(self.registration.showNotification(typeof data.title === 'string' && data.title ? data.title.slice(0, 80) : 'Mr. Mak', { body: typeof data.body === 'string' && data.body ? data.body.slice(0, 120) : 'A chat is waiting for you.', tag: chat ? `chat-${chat}` : view ? `view-${view}` : 'mrmak', renotify: true, icon: '/assets/mak-mobile-192.png', data: { chat, view } }));
 });
 self.addEventListener('notificationclick', event => {
   event.notification.close();
-  const chat = event.notification.data?.chat;
+  const chat = event.notification.data?.chat, view = event.notification.data?.view;
   event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
     const open = list.find(client => new URL(client.url).pathname.startsWith('/mobile'));
-    if (open) { if (chat) open.postMessage({ type: 'open-chat', chat }); return open.focus(); }
-    return self.clients.openWindow(chat ? `/mobile/#chat=${encodeURIComponent(chat)}` : '/mobile/');
+    if (open) { if (chat) open.postMessage({ type: 'open-chat', chat }); else if (view) open.postMessage({ type: 'open-view', view }); return open.focus(); }
+    return self.clients.openWindow(chat ? `/mobile/#chat=${encodeURIComponent(chat)}` : view ? `/mobile/#view=${view}` : '/mobile/');
   }));
 });

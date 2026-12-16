@@ -57,3 +57,4 @@
 .scrum-panel .scrum-modal h3{font-size:15px!important;font-weight:600!important;color:var(--text)}
 .scrum-panel .scrum-daily-body h1{font-size:18px!important;font-weight:600!important}
 .scrum-panel .scrum-modal footer button,.scrum-panel .scrum-daily footer button{min-width:78px;padding:6px 16px!important;font-size:12px!important}
+.scrum-daily-time{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:10px 4px 4px;font-size:11px;color:var(--text)}.scrum-daily-time input[type=time]{background:var(--bg);border:1px solid color-mix(in srgb,var(--text) 12%,transparent);border-radius:6px;padding:4px 6px;color:var(--text)}.scrum-daily-time small{width:100%;color:var(--text-dim)}

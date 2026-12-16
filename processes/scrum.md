@@ -8,6 +8,7 @@ Everything is a plain file, so people and agents read the same state.
 | `scrum/board.json` | Sprints, stories, statuses and the Definition of Done |
 | `scrum/stories/<date>-<title>-<id>.md` | The brief a story chat starts from |
 | `scrum/daily/<date>.md` | One daily summary per day |
+| `scrum/retro/<date>-<sprint>.md` | The retro written when a sprint closes |
 
 ## Flow
 
@@ -18,7 +19,19 @@ Everything is a plain file, so people and agents read the same state.
 4. When the chat finishes a turn, the story moves to *Review*. Check the
    result against the acceptance criteria, then move it to *Done*.
 5. **Daily** writes what finished in the last 24 hours, what is in progress,
-   what waits for review and which chats wait for the person.
+   what waits for review and which chats wait for the person. It also writes
+   itself once a day at the chosen time (09:00 by default) while Mr. Mak runs,
+   and paired phones get a notification that opens the Sprint view.
+6. **Close sprint** writes the retro (delivered and unfinished work, cycle
+   time, stories sent back from review, velocity across sprints, and the three
+   retro questions), then returns unfinished stories to the backlog.
+   **Retro** shows a preview before closing.
+
+## On the phone
+
+The Sprint button shows the active sprint: move cards after review, start a
+story (with the phone's own bypass setting), open its chat and read the daily.
+Planning, editing stories and closing sprints stay on the computer.
 
 ## For agents working on a story
 
