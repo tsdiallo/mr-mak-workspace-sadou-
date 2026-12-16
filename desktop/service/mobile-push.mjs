@@ -113,11 +113,12 @@ export class MobilePush {
   }
 }
 
-// One short line for a notification: the question, then the first detail line.
+// One short line for a notification: the question, then the first detail lines.
 export function promptSummary(prompt, limit = 160) {
   if (!prompt?.question) return '';
   const clean = value => String(value || '').replace(/[\x00-\x1f\x7f]/g, ' ').replace(/^[│|\s]+|[│|\s]+$/g, '').replace(/\s+/g, ' ');
-  const detail = (prompt.detail || []).map(clean).find(Boolean);
+  // Claude names the tool on one line and the command on the next: keep both.
+  const detail = (prompt.detail || []).map(clean).filter(Boolean).slice(0, 2).join(' — ');
   const text = [clean(prompt.question), detail].filter(Boolean).join(' · ');
   return text.length > limit ? `${text.slice(0, limit - 1)}…` : text;
 }
