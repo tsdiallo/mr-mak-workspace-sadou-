@@ -36,6 +36,7 @@ import { LocalReadAloud } from './local-read-aloud.mjs';
 import { Handoffs } from './handoff.mjs';
 import { chatCommands } from './chat-commands.mjs';
 import { isThemePreference } from './appearance.mjs';
+import { Scrum } from './scrum.mjs';
 
 const listen = server => new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', () => resolve(`http://127.0.0.1:${server.address().port}`)); });
 
@@ -178,6 +179,7 @@ export async function createService({ repo, uiDir, stateDir, token = secret(), n
   coordinator.on('state', state => broadcast('coordinator-state', { state }));
   coordinator.on('result', operation => broadcast('coordinator-result', { operation }));
   coordinator.on('error-detail', error => broadcast('service-error', { error }));
+  const scrum = await new Scrum({ repo, sessions, changed: board => broadcast('scrum', { board }) }).init();
   sessions.on('session', session => { broadcast('session', { session }); integrations.publish('session', { event: session.status, session }).catch(() => {}); });
   sessions.on('screen-cleared', ({ id }) => broadcast('screen-cleared', { id }));
   sessions.on('service-error', error => broadcast('service-error', { error: publicError(error) }));
@@ -240,6 +242,21 @@ export async function createService({ repo, uiDir, stateDir, token = secret(), n
         if (method === 'POST' && url.pathname === '/api/mobile/pair') return json(response, 200, await mobile.newPairing());
         if (method === 'POST' && url.pathname === '/api/mobile/approve') return json(response, 200, await mobile.approve(data.id));
         if (method === 'POST' && url.pathname === '/api/mobile/revoke') return json(response, 200, await mobile.revoke(data.id));
+        if (url.pathname.startsWith('/api/scrum')) {
+          if (method === 'GET' && url.pathname === '/api/scrum') return json(response, 200, scrum.state());
+          if (method === 'GET' && url.pathname === '/api/scrum/daily') return json(response, 200, scrum.daily());
+          if (method === 'POST' && url.pathname === '/api/scrum/daily') { const daily = await scrum.saveDaily(); broadcast('workspace-changed', {}); return json(response, 200, daily); }
+          if (method === 'POST' && url.pathname === '/api/scrum/stories') return json(response, 200, await scrum.saveStory(data));
+          if (method === 'POST' && url.pathname === '/api/scrum/stories/move') return json(response, 200, await scrum.move(data.id, data.status));
+          if (method === 'POST' && url.pathname === '/api/scrum/stories/remove') return json(response, 200, await scrum.removeStory(data.id));
+          if (method === 'POST' && url.pathname === '/api/scrum/stories/start') {
+            const started = await scrum.start(data.id, { agent: data.agent || (['claude', 'codex'].includes(settings.defaultAgent) ? settings.defaultAgent : 'claude'), effort: settings.defaultEffort, bypass: settings.defaultBypass === true });
+            focus(started.session.id); return json(response, 201, started);
+          }
+          if (method === 'POST' && url.pathname === '/api/scrum/sprints') return json(response, 200, await scrum.saveSprint(data));
+          if (method === 'POST' && url.pathname === '/api/scrum/done') return json(response, 200, await scrum.setDone(data.items));
+          throw Object.assign(new Error('Not found'), { status: 404 });
+        }
         if (method === 'GET' && url.pathname === '/api/bootstrap') {
           const keys = parseEnv(await readFile(path.join(repo, '.env'), 'utf8').catch(() => ''));
           return json(response, 200, { repo, contentBase: `${files.origin}/view/${files.repoGrant}`, agents: inventory(), sessions: sessions.list(), settings, selectedId, notices, coordinator: coordinator.state, voice: { configured: !!(keys.OPENAI_API_KEY || keys.OPENAI_KEY || process.env.OPENAI_API_KEY), owner: voiceOwner }, voiceHistory, operations: [...coordinator.operations.values(), ...quick.operations.values()].sort((a, b) => a.at.localeCompare(b.at)).slice(-30) });

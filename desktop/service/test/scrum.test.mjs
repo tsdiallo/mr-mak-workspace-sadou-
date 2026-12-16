@@ -1,0 +1,85 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { mkdtemp, readFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { Scrum } from '../scrum.mjs';
+
+async function fixture() {
+  const repo = await mkdtemp(path.join(os.tmpdir(), 'mrmak-scrum-'));
+  const sessions = new EventEmitter(), chats = new Map(), created = [];
+  sessions.get = id => { const chat = chats.get(id); if (!chat) throw new Error('Chat not found'); return chat; };
+  sessions.create = async options => { created.push(options); const chat = { id: `chat-${created.length}`, name: options.name, agent: options.agent, status: 'running', activity: 'working', completionVersion: 0 }; chats.set(chat.id, chat); return chat; };
+  let clock = new Date('2026-12-17T09:00:00Z');
+  const scrum = await new Scrum({ repo, sessions, now: () => clock }).init();
+  return { repo, sessions, chats, created, scrum, tick: ms => { clock = new Date(clock.getTime() + ms); } };
+}
+
+test('a story lives in the backlog until a sprint takes it, and the board is a plain file', async () => {
+  const { repo, scrum } = await fixture();
+  const story = await scrum.saveStory({ title: 'Login page', acceptance: ['Shows an error on a wrong password', ''], points: 3, status: 'doing' });
+  assert.equal(story.status, 'backlog', 'no sprint: always backlog');
+  assert.deepEqual(story.acceptance, ['Shows an error on a wrong password']);
+  const sprint = await scrum.saveSprint({ name: 'Sprint 1', goal: 'Sign-in works', start: '2026-12-17', end: '2026-12-31', status: 'active' });
+  const planned = await scrum.saveStory({ id: story.id, sprintId: sprint.id });
+  assert.equal(planned.status, 'todo');
+  assert.equal((await scrum.move(story.id, 'done')).doneAt, '2026-12-17T09:00:00.000Z');
+  const saved = JSON.parse(await readFile(path.join(repo, 'scrum/board.json'), 'utf8'));
+  assert.equal(saved.stories[0].status, 'done'); assert.equal(saved.sprints[0].goal, 'Sign-in works');
+  assert.equal((await scrum.saveStory({ title: 'No status given', status: null })).status, 'backlog');
+  await assert.rejects(scrum.saveStory({ title: '' }), /title/);
+  await assert.rejects(scrum.saveStory({ title: 'X', points: 2.5 }), /whole number/);
+  await assert.rejects(scrum.move(story.id, 'lost'), /Unknown status/);
+  await assert.rejects(scrum.saveSprint({ start: '2026-12-31', end: '2026-12-01' }), /ends after/);
+});
+
+test('activating a sprint closes the previous active one', async () => {
+  const { scrum } = await fixture();
+  const first = await scrum.saveSprint({ status: 'active' }), second = await scrum.saveSprint({ status: 'active' });
+  const state = scrum.state();
+  assert.equal(state.activeSprintId, second.id);
+  assert.equal(state.sprints.find(item => item.id === first.id).status, 'closed');
+});
+
+test('starting a story writes its brief, opens a linked chat, and a finished turn moves it to review', async () => {
+  const { repo, scrum, sessions, chats, created } = await fixture();
+  const sprint = await scrum.saveSprint({ status: 'active' });
+  const story = await scrum.saveStory({ title: 'Export to CSV', description: 'Users export the table.', acceptance: ['A CSV downloads'], sprintId: sprint.id });
+  await assert.rejects(scrum.start(story.id, { agent: 'shell' }), /Claude or Codex/);
+  const { story: started } = await scrum.start(story.id, { agent: 'claude', bypass: true });
+  assert.equal(started.status, 'doing'); assert.equal(started.chat.name, 'Export to CSV');
+  assert.equal(created[0].bypass, true);
+  assert.match(created[0].initialPrompt, /^Work on the user story in `scrum\/stories\/2026-12-17-export-to-csv-[a-f0-9]{8}\.md`/);
+  assert.doesNotMatch(created[0].initialPrompt, /["\n]/, 'a CLI argument: one line, no double quotes');
+  const brief = await readFile(path.join(repo, started.brief), 'utf8');
+  assert.match(brief, /# Export to CSV/); assert.match(brief, /- \[ \] A CSV downloads/); assert.match(brief, /## Definition of Done/);
+  await assert.rejects(scrum.start(story.id, { agent: 'claude' }), /already has a chat/);
+  const chat = chats.get(started.chatId);
+  sessions.emit('session', chat); await scrum.saves;
+  assert.equal(scrum.story(story.id).status, 'doing', 'no finished turn yet');
+  chat.completionVersion = 1; chat.activity = 'idle'; sessions.emit('session', chat);
+  await new Promise(resolve => setImmediate(resolve)); await scrum.saves;
+  assert.equal(scrum.story(story.id).status, 'review');
+});
+
+test('the daily lists done, in progress, review and chats waiting for the person', async () => {
+  const { repo, scrum, chats, tick } = await fixture();
+  const sprint = await scrum.saveSprint({ name: 'Sprint 2', goal: 'Ship export', status: 'active' });
+  const a = await scrum.saveStory({ title: 'Old work', sprintId: sprint.id, points: 2 });
+  await scrum.move(a.id, 'done'); tick(30 * 60 * 60 * 1000);
+  const b = await scrum.saveStory({ title: 'Fresh work', sprintId: sprint.id, points: 5 });
+  await scrum.move(b.id, 'done');
+  const c = await scrum.saveStory({ title: 'Needs approval', sprintId: sprint.id, points: 3 });
+  await scrum.start(c.id, { agent: 'codex' }); chats.get('chat-1').activity = 'waiting';
+  await scrum.saveStory({ title: 'Elsewhere' });
+  const daily = scrum.daily();
+  assert.deepEqual(daily.counts, { done: 1, doing: 1, review: 0, blocked: 1 });
+  assert.deepEqual(daily.points, { total: 10, done: 7 });
+  assert.match(daily.markdown, /\*\*Sprint 2\*\* — Ship export/);
+  assert.match(daily.markdown, /## Done since yesterday\n\n- Fresh work \(5 pts\)\n/);
+  assert.doesNotMatch(daily.markdown, /Old work|Elsewhere/);
+  assert.match(daily.markdown, /## Blocked · waiting for you\n\n- Needs approval \(3 pts\) — chat: Needs approval/);
+  const saved = await scrum.saveDaily();
+  assert.equal(await readFile(path.join(repo, saved.path), 'utf8'), daily.markdown);
+});

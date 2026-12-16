@@ -1,0 +1,29 @@
+# Scrum board
+
+The Scrum panel (first button of the Workspace rail) plans agent work in sprints.
+Everything is a plain file, so people and agents read the same state.
+
+| File | Content |
+| --- | --- |
+| `scrum/board.json` | Sprints, stories, statuses and the Definition of Done |
+| `scrum/stories/<date>-<title>-<id>.md` | The brief a story chat starts from |
+| `scrum/daily/<date>.md` | One daily summary per day |
+
+## Flow
+
+1. Write stories in the backlog with acceptance criteria and points.
+2. Create a sprint with a goal and dates, start it, and plan stories into it.
+3. **Start with Claude / Codex** writes the story brief and opens a chat that
+   reads it. The story moves to *In progress* and the card shows the chat state.
+4. When the chat finishes a turn, the story moves to *Review*. Check the
+   result against the acceptance criteria, then move it to *Done*.
+5. **Daily** writes what finished in the last 24 hours, what is in progress,
+   what waits for review and which chats wait for the person.
+
+## For agents working on a story
+
+- Read the brief named in the first message before changing anything.
+- Meet every acceptance criterion and the Definition of Done in the brief.
+- Finish with a short summary: what changed, how each criterion is met, and
+  anything left open. Do not edit `scrum/board.json` yourself; the person moves
+  the card after review.

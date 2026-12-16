@@ -1,0 +1,180 @@
+import { mkdir, writeFile } from 'node:fs/promises';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { readJson, saveJson } from './util.mjs';
+
+// A Scrum board for agent work, kept as plain files in the workspace so agents
+// and people read the same thing: scrum/board.json, one Markdown brief per
+// story started in a chat, and one Markdown file per daily summary.
+export const STATUSES = ['backlog', 'todo', 'doing', 'review', 'done'];
+const SPRINT_STATUSES = ['planned', 'active', 'closed'];
+const DEFAULT_DONE = [
+  'Every acceptance criterion is met and shown',
+  'Tests cover the change and pass',
+  'No credentials, personal data or unrelated changes in the diff',
+  'A short summary explains what changed and how to check it',
+];
+const fail = (message, status = 400) => { throw Object.assign(new Error(message), { status }); };
+const text = (value, max, name) => {
+  if (value == null) return '';
+  if (typeof value !== 'string') fail(`${name} must be text.`);
+  const clean = value.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '').trim();
+  if (clean.length > max) fail(`${name} must be ${max} characters or fewer.`);
+  return clean;
+};
+const list = (value, name) => {
+  if (value == null) return [];
+  if (!Array.isArray(value) || value.length > 20) fail(`${name} must be a list of 20 items or fewer.`);
+  return value.map(item => text(item, 300, name)).filter(Boolean);
+};
+const day = value => {
+  if (value == null || value === '') return null;
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(Date.parse(value))) fail('Dates use YYYY-MM-DD.');
+  return value;
+};
+const slug = value => value.toLowerCase().normalize('NFKD').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'story';
+const local = date => new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+
+export class Scrum {
+  constructor({ repo, sessions, changed = () => {}, now = () => new Date() }) {
+    Object.assign(this, { repo, sessions, changed, now });
+    this.file = path.join(repo, 'scrum/board.json');
+    this.saves = Promise.resolve();
+  }
+  async init() {
+    const saved = await readJson(this.file, null);
+    this.board = { version: 1, sprints: [], stories: [], definitionOfDone: DEFAULT_DONE, ...(saved || {}) };
+    // A finished turn in a story's chat hands the story to review.
+    this.sessions.on?.('session', session => { void this.finished(session).catch(() => {}); });
+    return this;
+  }
+  save() {
+    this.saves = this.saves.catch(() => {}).then(() => saveJson(this.file, this.board));
+    return this.saves.then(() => this.changed(this.state()));
+  }
+  chat(id) {
+    if (!id) return null;
+    try {
+      const session = this.sessions.get(id);
+      return { id: session.id, name: session.name, agent: session.agent, status: session.status, activity: session.activity || null, attention: !!session.attention };
+    } catch { return { id, missing: true }; }
+  }
+  state() {
+    const active = this.board.sprints.find(sprint => sprint.status === 'active') || null;
+    return { ...this.board, activeSprintId: active?.id || null, stories: this.board.stories.map(story => ({ ...story, chat: this.chat(story.chatId) })) };
+  }
+  story(id) { return this.board.stories.find(item => item.id === id) || fail('Story not found.', 404); }
+
+  async saveStory(data) {
+    const at = this.now().toISOString();
+    const existing = data.id ? this.story(data.id) : null;
+    const title = data.title === undefined && existing ? existing.title : text(data.title, 140, 'Title');
+    if (!title) fail('Give the story a title.');
+    const sprintId = data.sprintId === undefined ? existing?.sprintId ?? null : data.sprintId || null;
+    if (sprintId && !this.board.sprints.some(sprint => sprint.id === sprintId)) fail('Sprint not found.', 404);
+    let status = data.status == null ? existing?.status || (sprintId ? 'todo' : 'backlog') : data.status;
+    if (!STATUSES.includes(status)) fail('Unknown status.');
+    // A story in a sprint is never in the backlog column; one outside a sprint always is.
+    if (!sprintId) status = 'backlog'; else if (status === 'backlog') status = 'todo';
+    const points = data.points === undefined ? existing?.points ?? null : data.points === null || data.points === '' ? null : Number(data.points);
+    if (points !== null && (!Number.isInteger(points) || points < 0 || points > 100)) fail('Points are a whole number from 0 to 100.');
+    const story = {
+      ...(existing || { id: randomUUID(), createdAt: at, chatId: null, brief: null }),
+      title,
+      description: data.description === undefined ? existing?.description || '' : text(data.description, 4000, 'Description'),
+      acceptance: data.acceptance === undefined ? existing?.acceptance || [] : list(data.acceptance, 'Acceptance criteria'),
+      points, sprintId, status, updatedAt: at,
+    };
+    story.doneAt = status === 'done' ? existing?.doneAt || at : null;
+    if (existing) Object.assign(existing, story); else this.board.stories.push(story);
+    await this.save();
+    return this.state().stories.find(item => item.id === story.id);
+  }
+  async move(id, status) { return this.saveStory({ id, status }); }
+  async removeStory(id) {
+    this.story(id);
+    this.board.stories = this.board.stories.filter(item => item.id !== id);
+    await this.save(); return { removed: id };
+  }
+
+  async saveSprint(data) {
+    const existing = data.id ? this.board.sprints.find(item => item.id === data.id) || fail('Sprint not found.', 404) : null;
+    const name = data.name === undefined && existing ? existing.name : text(data.name, 80, 'Name') || `Sprint ${this.board.sprints.length + 1}`;
+    const status = data.status === undefined ? existing?.status || 'planned' : data.status;
+    if (!SPRINT_STATUSES.includes(status)) fail('Unknown sprint status.');
+    const sprint = {
+      ...(existing || { id: randomUUID(), createdAt: this.now().toISOString() }), name,
+      goal: data.goal === undefined ? existing?.goal || '' : text(data.goal, 500, 'Goal'),
+      start: data.start === undefined ? existing?.start || null : day(data.start),
+      end: data.end === undefined ? existing?.end || null : day(data.end), status,
+    };
+    if (sprint.start && sprint.end && sprint.end < sprint.start) fail('A sprint ends after it starts.');
+    // One active sprint at a time: starting one closes the previous.
+    if (status === 'active') for (const other of this.board.sprints) if (other.id !== sprint.id && other.status === 'active') other.status = 'closed';
+    if (existing) Object.assign(existing, sprint); else this.board.sprints.push(sprint);
+    await this.save(); return sprint;
+  }
+  async setDone(items) { this.board.definitionOfDone = list(items, 'Definition of Done'); await this.save(); return this.board.definitionOfDone; }
+
+  brief(story) {
+    const lines = [`# ${story.title}`, '', story.description || '_No description._', '', '## Acceptance criteria', '',
+      ...(story.acceptance.length ? story.acceptance.map(item => `- [ ] ${item}`) : ['- _None written yet: propose some before starting._']),
+      '', '## Definition of Done', '', ...this.board.definitionOfDone.map(item => `- ${item}`),
+      '', '## When you finish', '', 'Reply with a short summary: what changed, how each criterion is met, and anything left open.', ''];
+    return lines.join('\n');
+  }
+  // Opens a chat that starts by reading the story's brief, and links it to the story.
+  async start(id, { agent, effort, bypass = false } = {}) {
+    const story = this.story(id);
+    if (story.chatId && !this.chat(story.chatId)?.missing) fail('This story already has a chat. Open it from the card.', 409);
+    if (!['claude', 'codex'].includes(agent)) fail('Start a story with Claude or Codex.');
+    const file = `scrum/stories/${local(this.now())}-${slug(story.title)}-${story.id.slice(0, 8)}.md`;
+    await mkdir(path.join(this.repo, 'scrum/stories'), { recursive: true });
+    await writeFile(path.join(this.repo, file), this.brief(story));
+    const session = await this.sessions.create({
+      agent, effort, bypass: bypass === true, name: story.title.slice(0, 60),
+      initialPrompt: `Work on the user story in \`${file}\`. Read it first, meet its acceptance criteria and Definition of Done, then reply with the summary it asks for.`,
+    });
+    Object.assign(story, { chatId: session.id, brief: file, status: story.sprintId ? 'doing' : 'backlog', startedTurns: session.completionVersion || 0, updatedAt: this.now().toISOString() });
+    await this.save();
+    return { story: this.state().stories.find(item => item.id === id), session };
+  }
+  async finished(session) {
+    const story = this.board.stories.find(item => item.chatId === session.id);
+    if (!story || story.status !== 'doing') return;
+    if ((session.completionVersion || 0) <= (story.startedTurns || 0)) return;
+    story.status = 'review'; story.updatedAt = this.now().toISOString();
+    await this.save();
+  }
+
+  // The daily: what moved since yesterday, what is in progress, what waits for the person.
+  daily() {
+    const now = this.now(), since = new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
+    const sprint = this.board.sprints.find(item => item.status === 'active');
+    const stories = this.state().stories.filter(item => !sprint || item.sprintId === sprint.id);
+    const line = item => `- ${item.title}${item.points != null ? ` (${item.points} pts)` : ''}${item.chat && !item.chat.missing ? ` — chat: ${item.chat.name}` : ''}`;
+    const done = stories.filter(item => item.status === 'done' && item.doneAt >= since);
+    const doing = stories.filter(item => item.status === 'doing');
+    const review = stories.filter(item => item.status === 'review');
+    const blocked = stories.filter(item => item.chat?.activity === 'waiting' || item.chat?.attention);
+    const points = stories.reduce((sum, item) => sum + (item.points || 0), 0);
+    const burned = stories.filter(item => item.status === 'done').reduce((sum, item) => sum + (item.points || 0), 0);
+    const section = (title, items, empty) => [`## ${title}`, '', ...(items.length ? items.map(line) : [`_${empty}_`]), ''];
+    const markdown = [
+      `# Daily · ${local(now)}`, '',
+      sprint ? `**${sprint.name}**${sprint.goal ? ` — ${sprint.goal}` : ''}${sprint.end ? ` · ends ${sprint.end}` : ''}` : '_No active sprint: showing every story._', '',
+      `Progress: ${burned} / ${points} points done.`, '',
+      ...section('Done since yesterday', done, 'Nothing finished in the last 24 hours.'),
+      ...section('In progress', doing, 'Nothing in progress.'),
+      ...section('Ready for review', review, 'Nothing waiting for review.'),
+      ...section('Blocked · waiting for you', blocked, 'No chat is waiting for you.'),
+    ].join('\n');
+    return { date: local(now), markdown, counts: { done: done.length, doing: doing.length, review: review.length, blocked: blocked.length }, points: { total: points, done: burned } };
+  }
+  async saveDaily() {
+    const daily = this.daily(), file = `scrum/daily/${daily.date}.md`;
+    await mkdir(path.join(this.repo, 'scrum/daily'), { recursive: true });
+    await writeFile(path.join(this.repo, file), daily.markdown);
+    return { ...daily, path: file };
+  }
+}

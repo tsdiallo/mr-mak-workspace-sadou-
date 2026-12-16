@@ -1,0 +1,59 @@
+.files-panel.scrum-panel{width:min(1180px,calc(100vw - 48px))}
+.scrum-panel>header>div{align-items:center;gap:6px}
+.scrum-panel .desk-secondary{min-height:30px;padding:5px 11px;font-size:11px;gap:6px}
+.scrum-agent{display:flex;align-items:center;gap:6px;font-size:10px;color:var(--text-dim)}
+.scrum-agent select,.scrum-sprint select{background:var(--surface-solid);border:1px solid color-mix(in srgb,var(--text) 12%,transparent);border-radius:6px;padding:5px 6px;color:var(--text);font-size:11px}
+.scrum-sprint{display:flex;align-items:center;gap:14px;padding:6px 18px 14px;border-bottom:1px solid color-mix(in srgb,var(--text) 10%,transparent)}
+.scrum-sprint-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px}
+.scrum-sprint-info strong{font-size:12px;font-weight:550;color:var(--text-bright,var(--text));overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.scrum-sprint-info small{font-size:10px;color:var(--text-dim)}
+.scrum-progress{height:4px;border-radius:2px;background:color-mix(in srgb,var(--text) 8%,transparent);overflow:hidden;max-width:360px}
+.scrum-progress span{display:block;height:100%;background:var(--pink);transition:width .3s}
+.scrum-sprint-actions{display:flex;gap:6px;flex-shrink:0}
+.scrum-error{margin:10px 18px 0}
+.scrum-columns{flex:1;min-height:0;display:grid;grid-template-columns:repeat(5,minmax(170px,1fr));gap:10px;padding:14px 14px 10px;overflow:auto}
+.scrum-column{display:flex;flex-direction:column;gap:8px;min-height:0;padding:10px;border-radius:10px;background:color-mix(in srgb,var(--text) 2%,transparent);border:1px solid transparent;overflow-y:auto}
+.scrum-column.droppable{border-color:color-mix(in srgb,var(--pink) 22%,transparent)}
+.scrum-column h3{display:flex;justify-content:space-between;align-items:center;margin:0 2px 2px;font:600 10px var(--font-sans);letter-spacing:.7px;text-transform:uppercase;color:var(--text-dim)}
+.scrum-column h3 span{font-weight:500;letter-spacing:0}
+.scrum-card{display:flex;flex-direction:column;gap:7px;padding:10px 11px;border-radius:8px;background:var(--surface-solid);border:1px solid color-mix(in srgb,var(--text) 12%,transparent);cursor:grab}
+.scrum-card:hover{border-color:color-mix(in srgb,var(--pink) 26%,transparent)}
+.scrum-card-title{display:flex;align-items:flex-start;gap:8px}
+.scrum-title{flex:1;min-width:0;text-align:left;background:none;border:0;padding:0;color:var(--text);font:550 12px/1.4 var(--font-sans);cursor:pointer;overflow-wrap:anywhere}
+.scrum-points{flex-shrink:0;min-width:20px;padding:1px 6px;border-radius:9px;background:color-mix(in srgb,var(--pink) 14%,transparent);color:var(--pink);font-size:10px;text-align:center}
+.scrum-meta{font-size:10px;color:var(--text-dim)}
+.scrum-chat{align-self:flex-start;font-size:9px;padding:2px 7px;border-radius:9px;background:color-mix(in srgb,var(--text) 6%,transparent);color:var(--text-dim)}
+.scrum-chat.working{color:#8fc7ff;background:#8fc7ff18}
+.scrum-chat.waiting{color:var(--pink);background:color-mix(in srgb,var(--pink) 14%,transparent)}
+.scrum-card-actions{display:flex;gap:5px}
+.scrum-card-actions button{border:1px solid color-mix(in srgb,var(--text) 12%,transparent);background:none;color:var(--text-dim);border-radius:6px;padding:3px 8px;font-size:10px;cursor:pointer}
+.scrum-card-actions button:not([aria-label]){flex:1}
+.scrum-card-actions button:hover{color:var(--text);border-color:color-mix(in srgb,var(--pink) 30%,transparent)}
+.scrum-empty{font-size:10px;color:var(--text-dim);text-align:center;margin:14px 0}
+.scrum-dod{margin:0 14px 12px;font-size:11px;color:var(--text-dim)}
+.scrum-dod summary{cursor:pointer;padding:6px 4px}
+.scrum-dod-body{display:flex;flex-direction:column;gap:8px;padding:4px}
+.scrum-dod-body p{margin:0;line-height:1.6}
+.scrum-dod-body button{align-self:flex-start}
+.scrum-modal{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:#0008;z-index:5}
+.scrum-modal form{width:min(460px,92%);display:flex;flex-direction:column;gap:12px;padding:20px;border-radius:12px;background:var(--surface-solid);border:1px solid color-mix(in srgb,var(--text) 14%,transparent);box-shadow:0 18px 60px #0007}
+.scrum-modal h3{margin:0;font:600 14px var(--font-sans)}
+.scrum-modal label{display:flex;flex-direction:column;gap:5px;font-size:10px;color:var(--text-dim)}
+.scrum-modal input,.scrum-modal textarea,.scrum-modal select,.scrum-dod textarea{background:var(--bg);border:1px solid color-mix(in srgb,var(--text) 12%,transparent);border-radius:7px;padding:8px 9px;color:var(--text);font:12px/1.5 var(--font-sans);resize:vertical}
+.scrum-row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.scrum-modal footer{display:flex;gap:8px;align-items:center}
+.scrum-modal footer span{flex:1}
+.scrum-modal footer button{min-height:32px;padding:6px 14px;border-radius:8px;font-size:12px;cursor:pointer}
+.scrum-delete{border:0;background:none;color:var(--red,#e57373)}
+.scrum-daily{width:min(620px,92%);max-height:86%;display:flex;flex-direction:column;border-radius:12px;background:var(--surface-solid);border:1px solid color-mix(in srgb,var(--text) 14%,transparent);box-shadow:0 18px 60px #0007}
+.scrum-daily-body{overflow:auto;padding:6px 24px 10px;font-size:12px;line-height:1.65;color:var(--text)}
+.scrum-daily-body h1{font:600 18px var(--font-sans);margin:18px 0 6px}.scrum-daily-body h2{font:600 12px var(--font-sans);letter-spacing:.5px;text-transform:uppercase;color:var(--pink);margin:18px 0 4px}
+.scrum-daily-body ul{margin:4px 0;padding-left:18px}.scrum-daily-body p{margin:6px 0}
+.scrum-daily footer{display:flex;align-items:center;gap:8px;padding:12px 16px;border-top:1px solid color-mix(in srgb,var(--text) 10%,transparent)}
+.scrum-daily footer span{flex:1}.scrum-daily footer small{font-size:10px;color:var(--text-dim)}
+.scrum-daily footer button{min-height:32px;padding:6px 14px;border-radius:8px;font-size:12px;cursor:pointer}
+.scrum-panel .desk-primary{background:var(--pink)!important;color:var(--on-accent)!important;border:1px solid color-mix(in srgb,var(--pink) 24%,transparent)}
+.scrum-panel .desk-secondary{background:color-mix(in srgb,var(--text) 3%,transparent);border:1px solid color-mix(in srgb,var(--text) 12%,transparent);color:var(--text)}
+.scrum-panel .scrum-modal h3{font-size:15px!important;font-weight:600!important;color:var(--text)}
+.scrum-panel .scrum-daily-body h1{font-size:18px!important;font-weight:600!important}
+.scrum-panel .scrum-modal footer button,.scrum-panel .scrum-daily footer button{min-width:78px;padding:6px 16px!important;font-size:12px!important}
