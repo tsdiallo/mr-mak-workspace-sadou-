@@ -40,6 +40,7 @@ import { Scrum } from './scrum.mjs';
 import { Reviews } from './review.mjs';
 import { QA } from './qa.mjs';
 import { FinOps } from './finops.mjs';
+import { createProject, installHarness, readHarness, STACKS } from './harness.mjs';
 import { GameMode, MODES as GAME_MODES } from './game-mode.mjs';
 import { Approvals } from './approvals.mjs';
 import { resolveLanguage } from './language.mjs';
@@ -258,6 +259,13 @@ export async function createService({ repo, uiDir, stateDir, token = secret(), n
         if (method === 'POST' && url.pathname === '/api/mobile/pair') return json(response, 200, await mobile.newPairing());
         if (method === 'POST' && url.pathname === '/api/mobile/approve') return json(response, 200, await mobile.approve(data.id));
         if (method === 'POST' && url.pathname === '/api/mobile/revoke') return json(response, 200, await mobile.revoke(data.id));
+        if (url.pathname.startsWith('/api/harness')) {
+          const remember = async dir => { const others = (settings.pinnedProjects || []).filter(item => projectKey(item) !== projectKey(dir)); settings.pinnedProjects = [...others, dir].slice(-30); await saveSettings(); };
+          if (method === 'GET' && url.pathname === '/api/harness') return json(response, 200, { stacks: Object.fromEntries(Object.entries(STACKS).map(([id, kit]) => [id, kit.label])), harness: await readHarness(url.searchParams.get('path')), parent: path.dirname(repo) });
+          if (method === 'POST' && url.pathname === '/api/harness/create') { const created = await createProject(data); await remember(created.dir); return json(response, 201, created); }
+          if (method === 'POST' && url.pathname === '/api/harness/install') { const installed = await installHarness(data.path, { stack: data.stack, description: data.description }); await remember(installed.dir); return json(response, 200, installed); }
+          throw Object.assign(new Error('Not found'), { status: 404 });
+        }
         if (method === 'GET' && url.pathname === '/api/finops') return json(response, 200, await finops.report({ fresh: url.searchParams.get('fresh') === '1' }));
         if (method === 'GET' && url.pathname === '/api/game-mode') return json(response, 200, { ...gameMode.status(), sample: gameMode.lastSample || null });
         if (method === 'GET' && url.pathname === '/api/approvals') return json(response, 200, approvals.list({ limit: url.searchParams.get('limit'), chatId: url.searchParams.get('chat') || undefined }));

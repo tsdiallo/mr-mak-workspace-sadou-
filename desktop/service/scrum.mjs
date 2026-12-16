@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { readJson, saveJson } from './util.mjs';
 import { translator } from './language.mjs';
 import { branchFor } from './review.mjs';
+import { readHarness, recordDelivered } from './harness.mjs';
 
 // A Scrum board for agent work, kept as plain files in the workspace so agents
 // and people read the same thing: scrum/board.json, one Markdown brief per
@@ -104,8 +105,11 @@ export class Scrum {
     if (status === 'doing' && !story.startedAt) story.startedAt = at;
     // A story sent back from review counts as rework in the retro.
     if (existing?.status === 'review' && ['todo', 'doing'].includes(status)) story.reworks = (existing.reworks || 0) + 1;
+    const delivered = status === 'done' && existing && existing.status !== 'done' && existing.chatId;
     if (existing) Object.assign(existing, story); else this.board.stories.push(story);
     await this.save();
+    // The project's shared memory keeps what was merged.
+    if (delivered) await recordDelivered(existing.cwd || this.repo, existing, this.now()).catch(() => false);
     return this.state().stories.find(item => item.id === story.id);
   }
   async move(id, status, { force = false } = {}) { return this.saveStory({ id, status, force }); }
@@ -165,10 +169,11 @@ export class Scrum {
   }
   async setDone(items) { this.board.definitionOfDone = list(items, 'Definition of Done'); await this.save(); return this.board.definitionOfDone; }
 
-  brief(story) {
+  brief(story, harness = null) {
     const lines = [`# ${story.title}`, '', story.description || '_No description._', '', '## Acceptance criteria', '',
       ...(story.acceptance.length ? story.acceptance.map(item => `- [ ] ${item}`) : ['- _None written yet: propose some before starting._']),
-      '', '## Definition of Done', '', ...this.board.definitionOfDone.map(item => `- ${item}`),
+      '', '## Definition of Done', '', ...(harness?.definitionOfDone?.length ? harness.definitionOfDone : this.board.definitionOfDone).map(item => `- ${item}`),
+      ...(harness ? ['', '## Project harness', '', `Follow \`AGENTS.md\` (the rules every agent follows here) and read \`memory/\` first with the project-memory skill. Run \`${harness.commands?.test || 'the test command'}\` before you finish, and add what you learned to memory/.`] : []),
       '', '## Branch', '', `Work on the branch \`${story.branch || branchFor(story)}\`, created from \`${story.base || this.board.settings.baseBranch || 'main'}\` if it does not exist. Commit your work there and do not merge it: an independent reviewer reads the branch diff against its acceptance criteria, then the person merges. If a GitHub or GitLab connector is available, you may open a draft merge request.`,
       '', '## When you finish', '', 'Reply with a short summary: what changed, how each criterion is met, and anything left open.', ''];
     return lines.join('\n');
@@ -178,10 +183,11 @@ export class Scrum {
     const story = this.story(id);
     if (story.chatId && !this.chat(story.chatId)?.missing) fail('This story already has a chat. Open it from the card.', 409);
     if (!['claude', 'codex'].includes(agent)) fail('Start a story with Claude or Codex.');
-    story.branch ||= branchFor(story); story.base ||= this.board.settings.baseBranch || 'main';
+    const harness = await readHarness(story.cwd || this.repo);
+    story.branch ||= branchFor(story); story.base ||= harness?.branches?.base || this.board.settings.baseBranch || 'main';
     const file = `scrum/stories/${local(this.now())}-${slug(story.title)}-${story.id.slice(0, 8)}.md`;
     await mkdir(path.join(this.repo, 'scrum/stories'), { recursive: true });
-    await writeFile(path.join(this.repo, file), this.brief(story));
+    await writeFile(path.join(this.repo, file), this.brief(story, harness));
     const elsewhere = story.cwd && path.resolve(story.cwd) !== path.resolve(this.repo);
     const brief = elsewhere ? path.join(this.repo, file) : file;
     const session = await this.sessions.create({

@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 import { translator } from './language.mjs';
 import { branchFor, otherAgent } from './review.mjs';
 import { terminateProcessTree } from './platform.mjs';
+import { readHarness } from './harness.mjs';
 
 // Acceptance testing between an approved review and production. A tester chat
 // turns each acceptance criterion into tests and may change test files only;
@@ -83,7 +84,7 @@ export class QA {
     const head = (await git(project, ['rev-parse', '--verify', `${branch}^{commit}`]).catch(() => '')).trim();
     if (!head) fail(`The story branch ${branch} does not exist: acceptance tests run on a committed branch.`);
     const round = (story.qa?.round || 0) + 1;
-    const command = story.testCommand || this.settings().testCommand;
+    const command = story.testCommand || (await readHarness(project))?.commands?.test || this.settings().testCommand;
     const elsewhere = path.resolve(project) !== path.resolve(this.repo);
     const folder = `scrum/qa/${story.id.slice(0, 8)}`;
     const files = { brief: `${folder}/round-${round}.md`, report: `${folder}/round-${round}.json`, run: `${folder}/round-${round}.log` };

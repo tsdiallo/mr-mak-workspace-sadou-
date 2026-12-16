@@ -56,8 +56,20 @@ export default function ScrumPanel({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState('')
   const [verdict, setVerdict] = useState<Story | null>(null)
   const [tests, setTests] = useState<Story | null>(null)
+  const [project, setProject] = useState<{ mode: 'create' | 'equip'; parent: string; name: string; stack: string; description: string; path: string; stacks: Record<string, string>; done?: { dir: string; added: string[]; kept: string[] } } | null>(null)
+  const openProject = () => void api<{ stacks: Record<string, string>; parent: string }>('/harness').then(info => setProject({ mode: 'create', parent: info.parent, name: '', stack: 'node', description: '', path: '', stacks: info.stacks })).catch(err => setError(message(err)))
+  const saveProject = async (event: FormEvent) => {
+    event.preventDefault(); if (!project) return
+    setError('')
+    try {
+      const result = project.mode === 'create'
+        ? await api<{ dir: string; added: string[]; kept: string[] }>('/harness/create', { parent: project.parent, name: project.name, stack: project.stack, description: project.description })
+        : await api<{ dir: string; added: string[]; kept: string[] }>('/harness/install', { path: project.path, stack: project.stack, description: project.description })
+      setProject({ ...project, done: result }); setProjects([])
+    } catch (err) { setError(message(err)) }
+  }
   const [projects, setProjects] = useState<{ path: string; name: string }[]>([])
-  useEffect(() => { if (draft && !projects.length) void api<{ path: string; name: string }[]>('/scrum/projects').then(setProjects).catch(() => {}) }, [draft, projects.length])
+  useEffect(() => { if ((draft || project) && !projects.length) void api<{ path: string; name: string }[]>('/scrum/projects').then(setProjects).catch(() => {}) }, [draft, project, projects.length])
   const [approvals, setApprovals] = useState<Approval[] | null>(null)
   const [doc, setDoc] = useState<{ title: string; markdown: string; path: string } | null>(null)
   const refresh = useCallback(async () => {
@@ -108,6 +120,7 @@ export default function ScrumPanel({ onClose }: { onClose: () => void }) {
     <label className="scrum-agent" title={t('Agent for new story chats')}><span>{t('Agent')}</span><select aria-label="Agent for story chats" value={agent} onChange={event => setAgent(event.target.value as 'claude' | 'codex')}><option value="claude">Claude</option><option value="codex">Codex</option></select></label>
     <button className="desk-secondary" onClick={() => void run(async () => setApprovals(await api<Approval[]>('/approvals?limit=200')))} title={t('Answers given to agents from the computer or the phone')}>{t('Approvals')}</button>
     <button className="desk-secondary" onClick={() => void writeDaily()} title={t("Write today's daily in scrum/daily")}>{t('Daily')}</button>
+    <button className="desk-secondary" onClick={openProject} title={t('Create a project, or equip an existing one, with the harness every agent shares')}>{t('Project')}</button>
     <button className="desk-secondary" onClick={() => setDraft({ title: '', description: '', acceptance: '', points: '', sprintId: '', cwd: '', testCommand: '' })}><Icon name="plus" size={14} /> {t('Story')}</button>
     <button className="desk-icon" onClick={() => void refresh()} title={t('Refresh board')} aria-label="Refresh board"><Icon name="refresh" size={15} /></button>
     <button className="desk-icon" onClick={onClose} aria-label="Close Scrum"><Icon name="close" size={17} /></button>
@@ -189,6 +202,23 @@ export default function ScrumPanel({ onClose }: { onClose: () => void }) {
       {!!verdict.review.history?.length && <p className="scrum-history">{t('Rounds')}: {verdict.review.history.map(item => `${item.round} · ${item.verdict === 'approve' ? t('approved') : t('changes')}`).join(' → ')}</p>}
     </div><footer>{verdict.review.files && <button type="button" className="desk-secondary" onClick={() => api<Preview>(`/preview?path=${encodeURIComponent(full(verdict.review!.files!.diff))}`).then(preview => { setPreview(preview); setVerdict(null); onClose() }).catch(error => setError(message(error)))}>{t('Open diff')}</button>}
       {verdict.review.chatId && <button type="button" className="desk-secondary" onClick={() => { selectChat(verdict.review!.chatId!); windowAction('chats') }}>{t('Open reviewer chat')}</button>}<span /><button type="button" className="desk-primary" onClick={() => setVerdict(null)}>{t('Close')}</button></footer></div></div>}
+    {project && <div className="scrum-modal" role="dialog" aria-label={t('Project harness')}>{project.done ? <div className="scrum-daily"><div className="scrum-daily-body">
+      <h1>{project.mode === 'create' ? t('Project created') : t('Project equipped')}</h1><p><code>{project.done.dir}</code></p>
+      <p>{t('Every agent now follows AGENTS.md, uses the commands in harness.json and shares memory/. Review and test skills are installed for Claude and Codex.')}</p>
+      {!!project.done.added.length && <><h2>{t('Added')}</h2><ul className="scrum-files">{project.done.added.map(item => <li key={item}><code>{item}</code></li>)}</ul></>}
+      {!!project.done.kept.length && <><h2>{t('Kept as they were')}</h2><ul className="scrum-files">{project.done.kept.map(item => <li key={item}><code>{item}</code></li>)}</ul></>}
+    </div><footer><span /><button type="button" className="desk-secondary" onClick={() => { const dir = project.done!.dir; setProject(null); setDraft({ title: '', description: '', acceptance: '', points: '', sprintId: sprint?.status === 'active' ? sprint.id : '', cwd: dir, testCommand: '' }) }}>{t('New story in this project')}</button><button type="button" className="desk-primary" onClick={() => setProject(null)}>{t('Close')}</button></footer></div>
+      : <form onSubmit={event => void saveProject(event)}>
+      <h3>{t('Project harness')}</h3>
+      <div className="scrum-tabs" role="tablist">{(['create', 'equip'] as const).map(mode => <button key={mode} type="button" role="tab" aria-selected={project.mode === mode} className={project.mode === mode ? 'active' : ''} onClick={() => setProject({ ...project, mode })}>{mode === 'create' ? t('New project') : t('Equip an existing project')}</button>)}</div>
+      {project.mode === 'create' ? <><label>{t('Name')}<input autoFocus required maxLength={60} value={project.name} onChange={event => setProject({ ...project, name: event.target.value })} placeholder="joblink-api" /></label>
+        <label>{t('Parent folder')}<input required value={project.parent} onChange={event => setProject({ ...project, parent: event.target.value })} /></label></>
+        : <label>{t('Project folder')}<select required value={project.path} onChange={event => setProject({ ...project, path: event.target.value })}><option value="">{t('Choose a project')}</option>{projects.map(item => <option key={item.path} value={item.path}>{item.name} · {item.path}</option>)}</select></label>}
+      <div className="scrum-row"><label>{t('Stack')}<select value={project.stack} onChange={event => setProject({ ...project, stack: event.target.value })}>{Object.entries(project.stacks).map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label></div>
+      <label>{t('Description')}<textarea rows={2} value={project.description} onChange={event => setProject({ ...project, description: event.target.value })} /></label>
+      <p className="scrum-hint">{project.mode === 'create' ? t('Creates the folder with AGENTS.md, CLAUDE.md, harness.json, memory/, the shared skills, a Git repository and a first commit on main.') : t('Adds what is missing (AGENTS.md, harness.json, memory/, skills, .gitignore lines). Existing files are never overwritten.')}</p>
+      <footer><span /><button type="button" className="desk-secondary" onClick={() => setProject(null)}>{t('Cancel')}</button><button className="desk-primary">{project.mode === 'create' ? t('Create') : t('Equip')}</button></footer>
+    </form>}</div>}
     {tests?.qa && <div className="scrum-modal" role="dialog" aria-label={t('Acceptance tests')}><div className="scrum-daily"><div className="scrum-daily-body">
       <h1>{tests.title}</h1>
       <p><span className={`scrum-review qa-${tests.qa.status}`}>{qaLabel(tests.qa)}</span> {tests.qa.agent && t('by {agent}', { agent: tests.qa.agent === 'codex' ? 'Codex' : 'Claude' })} · {tests.qa.branch}</p>

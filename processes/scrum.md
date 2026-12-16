@@ -106,3 +106,7 @@ with **Review** on a card.
 
 The test command runs as typed, in a shell, on the person's computer: set it
 like any script you would run yourself.
+
+Projects equipped with the [harness](harness.md) give every agent the same
+rules, commands and memory; the review adds Mr. Mak's own secret and
+protected-path check.

@@ -1,0 +1,206 @@
+import { execFile } from 'node:child_process';
+import { cp, mkdir, readFile, readdir, stat, writeFile, appendFile } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+
+// The project harness every agent shares. AGENTS.md is the one rulebook (Codex,
+// OpenCode and most agents read it; CLAUDE.md imports it), harness.json holds
+// the commands, branches and protected paths Mr. Mak and the agents use,
+// memory/ is the project's shared memory, and the review and testing skills are
+// installed for Claude and Codex alike. Mr. Mak also checks every diff against
+// the harness itself: secrets and protected paths.
+const run = promisify(execFile);
+const fail = (message, status = 400) => { throw Object.assign(new Error(message), { status }); };
+const skillsRoot = fileURLToPath(new URL('../../.agents/skills/', import.meta.url));
+export const SHARED_SKILLS = ['mr-review', 'qa-testing', 'project-memory'];
+
+export const STACKS = {
+  node: { label: 'Node / TypeScript', commands: { install: 'npm ci', test: 'npm ci && npm test', lint: 'npm run lint --if-present', build: 'npm run build --if-present' }, ignore: ['node_modules/', 'dist/', 'coverage/', '.env', '.env.*', '!.env.example'] },
+  python: { label: 'Python', commands: { install: 'pip install -r requirements.txt', test: 'python -m pytest -q', lint: 'python -m ruff check .', build: '' }, ignore: ['__pycache__/', '.venv/', '.pytest_cache/', '*.pyc', '.env', '.env.*', '!.env.example'] },
+  generic: { label: 'Generic', commands: { install: '', test: '', lint: '', build: '' }, ignore: ['.env', '.env.*', '!.env.example'] },
+};
+export const DEFAULT_PROTECTED = ['.env', '.env.*', '**/*.pem', '**/*.key', '**/id_rsa*', 'secrets/**', '.github/workflows/**', 'harness.json'];
+
+export function harnessFile({ name, stack = 'generic', description = '' }) {
+  const kit = STACKS[stack] || STACKS.generic;
+  return {
+    version: 1, name, description, stack,
+    commands: kit.commands,
+    branches: { base: 'main', production: 'main', story: 'story/<title>-<id>' },
+    protected: DEFAULT_PROTECTED,
+    definitionOfDone: [
+      'Every acceptance criterion is met and shown',
+      'Tests cover the change and the test command passes',
+      'No secret, personal data or unrelated change in the diff',
+      'memory/ updated when a decision, convention or pitfall was learned',
+      'A short summary explains what changed and how to check it',
+    ],
+  };
+}
+
+export function agentsFile(h) {
+  const command = (key, fallback) => h.commands?.[key] ? `\`${h.commands[key]}\`` : fallback;
+  return `# ${h.name}
+
+${h.description || 'Describe the project in one or two sentences.'}
+
+This file is the rulebook every agent follows here: Claude, Codex and the
+others. \`CLAUDE.md\` imports it. Mr. Mak reads \`harness.json\` for the same
+commands, branches and protected paths.
+
+## Before you start
+
+1. Read \`memory/conventions.md\`, \`memory/pitfalls.md\` and the decisions in
+   \`memory/decisions/\` that touch your task. Use the \`project-memory\` skill.
+2. If you were given a story brief, read it: its acceptance criteria and
+   Definition of Done are the contract.
+
+## Commands
+
+- Install: ${command('install', '_not set yet_')}
+- Test: ${command('test', '_not set yet: add one to harness.json_')}
+- Lint: ${command('lint', '_not set_')}
+- Build: ${command('build', '_not set_')}
+
+Run the test command before you report a task as finished.
+
+## Branches
+
+- Work on your story branch (\`${h.branches.story}\`), created from \`${h.branches.base}\`.
+- Never commit to \`${h.branches.production}\`, never merge, never force-push.
+  A reviewer and a tester check the branch; the person merges.
+
+## Roles
+
+- **Developer**: build the story on its branch, with tests, and finish with a
+  summary of what changed and how each criterion is met.
+- **Reviewer** (\`mr-review\` skill): read the diff Mr. Mak prepared, change no
+  file, write the verdict.
+- **Tester** (\`qa-testing\` skill): change test files only, prove each
+  criterion with a test, write the report.
+
+## Never
+
+- Commit secrets, tokens, passwords or personal data. Use \`.env\` (ignored)
+  and keep \`.env.example\` up to date.
+- Change protected paths without being asked: ${h.protected.map(item => `\`${item}\``).join(', ')}.
+- Change unrelated files, reformat whole files or upgrade dependencies that the
+  task does not need.
+
+## After the task
+
+- A decision with lasting impact: add an ADR in \`memory/decisions/\`.
+- A convention you followed or set: add it to \`memory/conventions.md\`.
+- A trap you hit (and how you got out): add it to \`memory/pitfalls.md\`.
+`;
+}
+
+export const claudeFile = () => `@AGENTS.md
+
+Claude-specific notes go below; the shared rules live in AGENTS.md so every agent follows the same ones.
+`;
+
+const memoryFiles = h => ({
+  'memory/README.md': `# Project memory\n\nShared by every agent and person on ${h.name}. Read before working; add what you learned after. See the \`project-memory\` skill.\n\n- \`conventions.md\`: how things are done here.\n- \`pitfalls.md\`: traps already hit, and the way out.\n- \`decisions/\`: architecture decision records, one per file.\n- \`delivered.md\`: stories merged, written by Mr. Mak.\n`,
+  'memory/conventions.md': '# Conventions\n\n<!-- One line each: the rule, then why. -->\n',
+  'memory/pitfalls.md': '# Pitfalls\n\n<!-- One entry each: what went wrong, how it showed, how to avoid it. -->\n',
+  'memory/decisions/0001-record-decisions.md': `# 1. Record architecture decisions\n\nDate: ${new Date().toISOString().slice(0, 10)}\n\n## Status\n\nAccepted\n\n## Context\n\nSeveral agents and people work on this project; decisions must outlive one chat.\n\n## Decision\n\nDecisions with lasting impact are written as numbered records in memory/decisions/.\n\n## Consequences\n\nAgents read the relevant records before changing an area.\n`,
+  'memory/delivered.md': '# Delivered\n\n<!-- Written by Mr. Mak when a story is merged. -->\n',
+});
+
+const exists = file => stat(file).then(() => true, () => false);
+
+// Adds every missing harness file; existing files are never overwritten.
+export async function installHarness(dir, { name = path.basename(dir), stack = 'generic', description = '' } = {}) {
+  if (!path.isAbsolute(dir)) fail('Choose a project folder.');
+  if (!(await stat(dir).catch(() => null))?.isDirectory()) fail('This project folder does not exist.', 404);
+  const existing = await readHarness(dir);
+  const h = existing || harnessFile({ name, stack, description });
+  const files = {
+    'harness.json': JSON.stringify(h, null, 2) + '\n',
+    'AGENTS.md': agentsFile(h), 'CLAUDE.md': claudeFile(),
+    ...memoryFiles(h),
+    '.env.example': '# Names of the environment variables the project needs, without values.\n',
+  };
+  const added = [], kept = [];
+  for (const [relative, content] of Object.entries(files)) {
+    const file = path.join(dir, relative);
+    if (await exists(file)) { kept.push(relative); continue; }
+    await mkdir(path.dirname(file), { recursive: true });
+    await writeFile(file, content); added.push(relative);
+  }
+  // .gitignore: append the stack's entries it lacks.
+  const ignoreFile = path.join(dir, '.gitignore'), current = await readFile(ignoreFile, 'utf8').catch(() => null);
+  const missing = (STACKS[h.stack] || STACKS.generic).ignore.filter(line => !(current || '').split(/\r?\n/).includes(line));
+  if (missing.length) { await writeFile(ignoreFile, `${current ? `${current.replace(/\n*$/, '\n')}\n` : ''}# Mr. Mak harness\n${missing.join('\n')}\n`); (current ? kept : added).push('.gitignore'); }
+  // The shared skills, for Codex (.agents) and Claude (.claude).
+  for (const skill of SHARED_SKILLS) for (const root of ['.agents/skills', '.claude/skills']) {
+    const target = path.join(dir, root, skill);
+    if (await exists(target)) { kept.push(`${root}/${skill}`); continue; }
+    await mkdir(path.dirname(target), { recursive: true });
+    await cp(path.join(skillsRoot, skill), target, { recursive: true }); added.push(`${root}/${skill}`);
+  }
+  return { dir, harness: h, added, kept };
+}
+
+export async function readHarness(dir) {
+  if (!dir) return null;
+  try { const value = JSON.parse(await readFile(path.join(dir, 'harness.json'), 'utf8')); return value && typeof value === 'object' && value.version ? value : null; } catch { return null; }
+}
+
+const git = (cwd, args) => run('git', ['-C', cwd, ...args], { windowsHide: true, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' } });
+// A new project: folder, harness, Git repository and a first commit on main.
+export async function createProject({ parent, name, stack = 'generic', description = '' }) {
+  if (typeof name !== 'string' || !/^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,60}$/u.test(name.trim())) fail('Use a project name of letters, digits, spaces, . _ and -.');
+  if (!STACKS[stack]) fail('Choose node, python or generic.');
+  if (!path.isAbsolute(parent || '') || !(await stat(parent).catch(() => null))?.isDirectory()) fail('Choose an existing parent folder.');
+  const dir = path.join(parent, name.trim());
+  if (await exists(dir) && (await readdir(dir)).length) fail('This folder already exists and is not empty: equip it instead.', 409);
+  await mkdir(dir, { recursive: true });
+  const result = await installHarness(dir, { name: name.trim(), stack, description });
+  await writeFile(path.join(dir, 'README.md'), `# ${name.trim()}\n\n${description || ''}\n\nWorked on with Mr. Mak: rules in AGENTS.md, commands in harness.json, shared memory in memory/.\n`);
+  if (stack === 'node') await writeFile(path.join(dir, 'package.json'), JSON.stringify({ name: name.trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-'), version: '0.1.0', private: true, type: 'module', scripts: { test: 'node --test' } }, null, 2) + '\n');
+  if (stack === 'python') { await writeFile(path.join(dir, 'requirements.txt'), 'pytest\n'); await mkdir(path.join(dir, 'tests'), { recursive: true }); await writeFile(path.join(dir, 'tests', '__init__.py'), ''); }
+  await git(dir, ['init', '-q', '-b', 'main']);
+  await git(dir, ['add', '-A']);
+  await git(dir, ['-c', 'user.name=Mr. Mak', '-c', 'user.email=mr-mak@localhost', 'commit', '-q', '-m', 'Project harness: AGENTS.md, harness.json, shared memory and skills']);
+  return { ...result, dir };
+}
+
+// Mr. Mak's own check of a diff against the harness. Secrets block a review.
+const SECRETS = [
+  ['private key', /-----BEGIN [A-Z ]*PRIVATE KEY-----/],
+  ['AWS access key', /\bAKIA[0-9A-Z]{16}\b/],
+  ['GitHub token', /\bgh[pousr]_[A-Za-z0-9]{30,}\b/],
+  ['GitLab token', /\bglpat-[A-Za-z0-9_-]{20,}\b/],
+  ['OpenAI or Anthropic key', /\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}\b/],
+  ['Slack token', /\bxox[abprs]-[A-Za-z0-9-]{10,}\b/],
+  ['password or secret in code', /\b(?:password|passwd|secret|api[_-]?key|token)\b\s*[:=]\s*["'][^"'\s]{8,}["']/i],
+];
+const glob = pattern => new RegExp(`^${pattern.split('**/').map(part => part.split('**').map(piece => piece.split('*').map(text => text.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('[^/]*')).join('.*')).join('(?:.*/)?')}$`);
+export function scanDiff(patch, files = [], harness = null) {
+  const findings = [];
+  let file = null, line = 0;
+  for (const text of String(patch || '').split('\n')) {
+    const header = /^\+\+\+ b\/(.+)$/.exec(text); if (header) { file = header[1]; continue; }
+    const hunk = /^@@ -\d+(?:,\d+)? \+(\d+)/.exec(text); if (hunk) { line = Number(hunk[1]) - 1; continue; }
+    if (text.startsWith('+') && !text.startsWith('+++')) {
+      line++;
+      if (/\.env\.example$/.test(file || '')) continue;
+      for (const [kind, pattern] of SECRETS) if (pattern.test(text)) { findings.push({ severity: 'blocker', file, line, message: `Possible ${kind} added. Remove it from the branch and its history, rotate it, and read it from the environment instead.` }); break; }
+    } else if (!text.startsWith('-')) line++;
+  }
+  const protectedPaths = (harness?.protected || DEFAULT_PROTECTED).filter(item => item !== 'harness.json' || harness);
+  for (const changed of files) if (protectedPaths.some(pattern => glob(pattern).test(changed)) && !/\.env\.example$/.test(changed))
+    findings.push({ severity: 'major', file: changed, line: null, message: 'Protected path changed: confirm the story asks for it, or revert it.' });
+  return findings;
+}
+
+export async function recordDelivered(dir, story, at = new Date()) {
+  const file = path.join(dir, 'memory', 'delivered.md');
+  if (!(await exists(file))) return false;
+  const lines = [`\n## ${at.toISOString().slice(0, 10)} · ${story.title}`, '', ...(story.acceptance || []).map(item => `- ${item}`), '', `Branch \`${story.branch || '—'}\`${story.review?.round ? ` · review rounds ${story.review.round}` : ''}${story.qa?.round ? ` · test rounds ${story.qa.round}` : ''}${story.forcedMerge ? ' · merged without passing tests' : ''}`, ''];
+  await appendFile(file, lines.join('\n'));
+  return true;
+}

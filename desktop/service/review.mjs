@@ -3,6 +3,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { translator } from './language.mjs';
+import { readHarness, scanDiff } from './harness.mjs';
 
 // Merge request review for Scrum stories. Mr. Mak computes the diff itself, so
 // the reviewer reads exactly what would merge, then opens an independent
@@ -57,10 +58,12 @@ export function readVerdict(value, criteria) {
   return { verdict: forced ? 'changes' : verdict, forced, summary: text(value.summary, 600), criteria: checked, findings, outOfScope };
 }
 
-export function reviewBrief({ story, definitionOfDone, diff, files, verdictFile, round }) {
+export function reviewBrief({ story, definitionOfDone, diff, files, verdictFile, round, harness = null, harnessFindings = [] }) {
   return [
     `# Merge request review · ${story.title} · round ${round}`, '',
     'You are the reviewer, not the author: you start from this brief and the diff, not from the developer\'s conversation. Follow the `mr-review` skill. Do not change any file except the verdict file.', '',
+    ...(harness ? ['## Project harness', '', 'Read `AGENTS.md` (the rules every agent follows here) and the relevant parts of `memory/` (conventions, pitfalls, decisions) before judging. A change that breaks a convention or an accepted decision is a finding.', ''] : []),
+    ...(harnessFindings.length ? ["## Mr. Mak's harness check", '', 'Mr. Mak found these in the diff itself. Keep them in your findings unless you can show they are wrong:', '', ...harnessFindings.map(item => `- ${item.severity.toUpperCase()} \`${item.file}\`${item.line ? `:${item.line}` : ''}: ${item.message}`), ''] : []),
     '## User story', '', story.description || '_No description._', '',
     '## Acceptance criteria', '', ...(story.acceptance.length ? story.acceptance.map(item => `- ${item}`) : ['- _None written: judge against the description and flag the missing criteria as a major finding._']), '',
     '## Definition of Done', '', ...definitionOfDone.map(item => `- ${item}`), '',
@@ -97,6 +100,7 @@ export class Reviews {
     // Code can live in another project folder; the review files always stay in the workspace.
     const project = story.cwd || this.repo, elsewhere = path.resolve(project) !== path.resolve(this.repo);
     const diff = await collectDiff(project, base, branch, { exclude: elsewhere ? [] : ['scrum'] });
+    const harness = await readHarness(project), harnessFindings = scanDiff(diff.patch, diff.files, harness);
     if (!diff.patch.trim() && !diff.untracked?.length) fail('There is nothing to review: no change on the story branch or in the working tree.');
     if (diff.patch.length > MAX_PATCH) { diff.patch = `${diff.patch.slice(0, MAX_PATCH)}\n… diff cut at 400 KB …\n`; diff.truncated = true; }
     const folder = `scrum/reviews/${story.id.slice(0, 8)}`;
@@ -104,11 +108,11 @@ export class Reviews {
     await mkdir(path.join(this.repo, folder), { recursive: true });
     await writeFile(path.join(this.repo, files.diff), diff.patch);
     const shown = relative => elsewhere ? path.join(this.repo, relative) : relative;
-    await writeFile(path.join(this.repo, files.brief), reviewBrief({ story, definitionOfDone: this.scrum.board.definitionOfDone, diff, files: { ...files, diff: shown(files.diff) }, verdictFile: shown(files.verdict), round }));
+    await writeFile(path.join(this.repo, files.brief), reviewBrief({ story, definitionOfDone: harness?.definitionOfDone?.length ? harness.definitionOfDone : this.scrum.board.definitionOfDone, diff, files: { ...files, diff: shown(files.diff) }, verdictFile: shown(files.verdict), round, harness, harnessFindings }));
     const session = await this.sessions.create({ agent: reviewer, name: `Review · ${story.title}`.slice(0, 60), bypass: false, cwd: project, readDir: elsewhere ? this.repo : undefined,
       initialPrompt: `Review the merge request described in \`${shown(files.brief)}\`. Follow the mr-review skill and change no file. Write the verdict JSON to \`${shown(files.verdict)}\`, or if you cannot write there, end your reply with the verdict in a json code block.` });
     story.chats = [...(story.chats || []), { id: session.id, role: 'reviewer', agent: reviewer, round }].slice(-30);
-    story.review = { round, status: 'reviewing', chatId: session.id, agent: reviewer, mode: diff.mode, base, branch: diff.branch, files, startedTurns: session.completionVersion || 0, startedAt: this.scrum.now().toISOString(), history: story.review?.history || [] };
+    story.review = { round, status: 'reviewing', harnessFindings, chatId: session.id, agent: reviewer, mode: diff.mode, base, branch: diff.branch, files, startedTurns: session.completionVersion || 0, startedAt: this.scrum.now().toISOString(), history: story.review?.history || [] };
     if (story.status !== 'review') story.status = 'review';
     await this.scrum.save();
     return { story: this.scrum.state().stories.find(item => item.id === id), session };
@@ -129,6 +133,12 @@ export class Reviews {
     catch (error) {
       Object.assign(story.review, { status: 'error', error: error.code === 'ENOENT' ? 'The reviewer finished without writing its verdict file.' : `The verdict could not be read: ${error.message}` });
       await this.scrum.save(); return null;
+    }
+    // Mr. Mak's own findings always count; a secret blocks approval whatever the reviewer said.
+    const own = story.review.harnessFindings || [];
+    if (own.length) {
+      verdict.findings = [...own.filter(item => !verdict.findings.some(found => found.file === item.file && found.line === item.line && found.severity === item.severity)), ...verdict.findings];
+      if (verdict.verdict === 'approve' && own.some(item => item.severity === 'blocker')) Object.assign(verdict, { verdict: 'changes', forced: true });
     }
     return this.apply(story, verdict);
   }
