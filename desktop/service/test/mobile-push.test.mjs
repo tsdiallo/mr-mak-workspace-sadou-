@@ -75,6 +75,18 @@ test('a subscribed phone is notified once when a chat starts waiting, with only 
   assert.equal(sent.length, 2, 'a chat that waits again is announced again');
 });
 
+test('with details on, a waiting chat names its question and command; off, only its name', async t => {
+  const { gateway, sessions, request, pair, wait, sent, map } = await fixture(t), phone = await pair('Pixel');
+  await request('/push', { subscription: subscription() }, phone.cookie);
+  sessions.read = async () => ({ screen: ['Allow command?', '$ npm install three', '', '> 1. Yes, proceed', '  2. No', 'Press enter to confirm'].join('\n') });
+  await wait(map); await wait(map, 'idle');
+  gateway.settings = () => ({ mobileNotificationDetails: true });
+  await wait(map); await wait(map, 'idle');
+  sessions.read = async () => ({ screen: 'Working...' });
+  await wait(map);
+  assert.deepEqual(sent.map(item => item.payload.body), ['Waiting for you', 'Allow command? · $ npm install three', 'Waiting for you']);
+});
+
 test('a finished turn notifies once; a chat marked unread by hand does not', async t => {
   const { gateway, sessions, request, pair, sent, map, hud } = await fixture(t), phone = await pair('Pixel');
   await request('/push', { subscription: subscription() }, phone.cookie);

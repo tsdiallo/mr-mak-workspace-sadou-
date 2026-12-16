@@ -389,6 +389,21 @@ test('a phone starts chats only in a listed project folder', async t => {
   assert.deepEqual(created, [project, repo]);
 });
 
+test('a phone chat ignores the desktop bypass default and follows its own switch', async t => {
+  const { inventory } = await import('../agents.mjs');
+  const agent = inventory().find(item => item.id !== 'shell' && item.available);
+  if (!agent) { t.skip('No agent CLI is installed on this machine.'); return; }
+  const { gateway, request, pair, session } = await fixture(t), device = await pair();
+  const created = []; gateway.sessions.create = async options => { created.push(options.bypass); return session; };
+  gateway.settings = () => ({ defaultBypass: true });
+  assert.equal((await request('/bootstrap', undefined, device.cookie)).data.defaultBypass, false);
+  assert.equal((await request('/sessions', { agent: agent.id, name: 'Desktop bypass on' }, device.cookie)).status, 201);
+  gateway.settings = () => ({ defaultBypass: false, mobileBypass: true });
+  assert.equal((await request('/bootstrap', undefined, device.cookie)).data.defaultBypass, true);
+  assert.equal((await request('/sessions', { agent: agent.id, name: 'Phone bypass on' }, device.cookie)).status, 201);
+  assert.deepEqual(created, [false, true]);
+});
+
 test('report list carries a valid cover, phase and progress, and drops anything that cannot be drawn', async t => {
   const { gateway, pair, request, repo } = await fixture(t), device = await pair();
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jvWQAAAAASUVORK5CYII=', 'base64');

@@ -1,3 +1,4 @@
+import { terminalPrompt } from './terminal-prompt.mjs';
 import webpush from 'web-push';
 
 const fail = message => { throw Object.assign(new Error(message), { status: 400 }); };
@@ -68,7 +69,14 @@ export class MobilePush {
     if (this.muted().includes(session.id)) return;
     // Someone already has this chat open on a phone in front of them.
     if (this.gateway.watching(session.id)) return;
-    this.notify(session, body).catch(error => console.error(`Phone notification failed: ${error.message}`));
+    this.describe(session, body).then(text => this.notify(session, text)).catch(error => console.error(`Phone notification failed: ${error.message}`));
+  }
+  // With details on, a waiting chat says what it waits for: the question and the
+  // command or file it concerns. Off by default: lock screens show this text.
+  async describe(session, body) {
+    if (body !== 'Waiting for you' || this.gateway.settings?.()?.mobileNotificationDetails !== true) return body;
+    try { return promptSummary(terminalPrompt((await this.gateway.sessions.read(session.id, 60))?.screen)) || body; }
+    catch { return body; }
   }
   // The phones allowed to sign in now. A subscription left by an expired or idle
   // device is dropped instead of kept for a phone that can no longer open the chat.
@@ -103,4 +111,13 @@ export class MobilePush {
     }
     if (changed) await this.gateway.save();
   }
+}
+
+// One short line for a notification: the question, then the first detail line.
+export function promptSummary(prompt, limit = 160) {
+  if (!prompt?.question) return '';
+  const clean = value => String(value || '').replace(/[\x00-\x1f\x7f]/g, ' ').replace(/^[│|\s]+|[│|\s]+$/g, '').replace(/\s+/g, ' ');
+  const detail = (prompt.detail || []).map(clean).find(Boolean);
+  const text = [clean(prompt.question), detail].filter(Boolean).join(' · ');
+  return text.length > limit ? `${text.slice(0, limit - 1)}…` : text;
 }
