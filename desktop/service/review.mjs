@@ -138,10 +138,18 @@ export class Reviews {
     if (verdict.verdict === 'approve') {
       review.status = 'approved';
       await this.scrum.save();
+      // The approved branch goes straight to acceptance tests when they are on.
+      if (this.scrum.qa && this.scrum.board.settings?.qaAuto !== false) {
+        try { await this.scrum.qa.start(story.id); }
+        catch (error) { story.qa = { ...(story.qa || {}), status: 'error', error: error.message }; await this.scrum.save(); }
+        return story;
+      }
       await this.announce({ title: story.title, body: translator(this.scrum.language())('Review approved · ready to merge'), view: 'scrum' });
       return story;
     }
-    if (review.round >= MAX_ROUNDS) {
+    // Consecutive rounds of changes, so a failed acceptance test does not use up the review budget.
+    let streak = 0; for (const item of [...review.history].reverse()) { if (item.verdict !== 'changes') break; streak++; }
+    if (streak >= MAX_ROUNDS) {
       review.status = 'escalated';
       await this.scrum.save();
       await this.announce({ title: story.title, body: translator(this.scrum.language())('Review: still changes after {round} rounds · needs you', { round: review.round }), view: 'scrum' });

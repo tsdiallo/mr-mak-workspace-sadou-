@@ -38,6 +38,7 @@ import { chatCommands } from './chat-commands.mjs';
 import { isThemePreference } from './appearance.mjs';
 import { Scrum } from './scrum.mjs';
 import { Reviews } from './review.mjs';
+import { QA } from './qa.mjs';
 import { GameMode, MODES as GAME_MODES } from './game-mode.mjs';
 import { Approvals } from './approvals.mjs';
 import { resolveLanguage } from './language.mjs';
@@ -189,6 +190,7 @@ export async function createService({ repo, uiDir, stateDir, token = secret(), n
   const approvals = await new Approvals({ stateDir, sessions, changed: entry => broadcast('approval', { approval: entry }) }).init();
   const scrum = await new Scrum({ repo, sessions, approvals, language: () => resolveLanguage(settings.language), changed: board => { broadcast('scrum', { board }); mobile?.broadcast?.({ type: 'scrum' }); }, announce: value => mobile?.push.announce(value) }).init();
   scrum.reviews = new Reviews({ scrum, sessions, repo, transcripts, available: agent => inventory().some(item => item.id === agent && item.available), announce: value => mobile?.push.announce(value) });
+  scrum.qa = new QA({ scrum, sessions, repo, transcripts, available: agent => inventory().some(item => item.id === agent && item.available), announce: value => mobile?.push.announce(value) });
   gameMode = new GameMode({ sessions, settings: () => settings, changed: state => { broadcast('game-mode', { gameMode: state }); mobile?.broadcast?.({ type: 'game-mode', gameMode: state }); },
     onActive: active => { if (active) readAlouds(); } }).start();
   sessions.on('session', session => { broadcast('session', { session }); integrations.publish('session', { event: session.status, session }).catch(() => {}); });
@@ -261,7 +263,7 @@ export async function createService({ repo, uiDir, stateDir, token = secret(), n
           if (method === 'GET' && url.pathname === '/api/scrum/daily') return json(response, 200, scrum.daily());
           if (method === 'POST' && url.pathname === '/api/scrum/daily') { const daily = await scrum.saveDaily(); broadcast('workspace-changed', {}); return json(response, 200, daily); }
           if (method === 'POST' && url.pathname === '/api/scrum/stories') return json(response, 200, await scrum.saveStory(data));
-          if (method === 'POST' && url.pathname === '/api/scrum/stories/move') return json(response, 200, await scrum.move(data.id, data.status));
+          if (method === 'POST' && url.pathname === '/api/scrum/stories/move') return json(response, 200, await scrum.move(data.id, data.status, { force: data.force === true }));
           if (method === 'POST' && url.pathname === '/api/scrum/stories/remove') return json(response, 200, await scrum.removeStory(data.id));
           if (method === 'POST' && url.pathname === '/api/scrum/stories/start') {
             const started = await scrum.start(data.id, { agent: data.agent || (['claude', 'codex'].includes(settings.defaultAgent) ? settings.defaultAgent : 'claude'), effort: settings.defaultEffort, bypass: settings.defaultBypass === true });
@@ -269,6 +271,7 @@ export async function createService({ repo, uiDir, stateDir, token = secret(), n
           }
           if (method === 'POST' && url.pathname === '/api/scrum/sprints') return json(response, 200, await scrum.saveSprint(data));
           if (method === 'POST' && url.pathname === '/api/scrum/done') return json(response, 200, await scrum.setDone(data.items));
+          if (method === 'POST' && url.pathname === '/api/scrum/qa') return json(response, 201, await scrum.qa.start(data.id, { force: data.force === true }));
           if (method === 'POST' && url.pathname === '/api/scrum/review') return json(response, 201, await scrum.reviews.start(data.id, { agent: ['claude', 'codex'].includes(data.agent) ? data.agent : undefined }));
           if (method === 'POST' && url.pathname === '/api/scrum/settings') return json(response, 200, await scrum.setSettings(data));
           if (method === 'GET' && url.pathname === '/api/scrum/retro') return json(response, 200, scrum.retro(url.searchParams.get('sprint')));

@@ -94,7 +94,7 @@ test('a finished story is reviewed by the other agent; changes go back to its ch
   assert.deepEqual(announced.at(-1), { title: 'Export CSV', body: 'Review approved · ready to merge', view: 'scrum' });
 });
 
-test('a reviewer without a verdict file is reported, and the third round of changes goes to the person', async () => {
+test('a reviewer without a verdict file is reported, and the third round of changes in a row goes to the person', async () => {
   const fx = await fixture(), { scrum, story } = fx;
   await writeFile(path.join(fx.repo, 'work.js'), 'y\n');
   await scrum.reviews.start(story.id);
@@ -102,13 +102,13 @@ test('a reviewer without a verdict file is reported, and the third round of chan
   assert.equal(current.review.mode, 'worktree');
   await finish(fx, current.review.chatId);
   assert.match(scrum.story(story.id).review.error, /without writing its verdict file/);
-  for (let round = 2; round <= 3; round++) {
+  for (let round = 2; round <= 4; round++) {
     await scrum.reviews.start(story.id); current = scrum.story(story.id);
     await verdictOf(fx, current, { verdict: 'changes', criteria: [] });
     await finish(fx, current.review.chatId);
   }
   current = scrum.story(story.id);
-  assert.equal(current.review.round, 3); assert.equal(current.review.status, 'escalated'); assert.equal(current.status, 'review');
+  assert.equal(current.review.round, 4); assert.equal(current.review.status, 'escalated'); assert.equal(current.status, 'review');
   await writeFile(path.join(fx.repo, 'work.js'), ''); git(fx.repo, 'add', '-A'); git(fx.repo, 'commit', '-q', '-m', 'clean');
   await assert.rejects(scrum.reviews.start(story.id), /nothing to review/);
 });

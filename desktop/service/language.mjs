@@ -38,6 +38,7 @@ const fr = {
   'Not finished · back to the backlog': 'Non terminé · retour au backlog',
   '_Everything planned was delivered._': '_Tout ce qui était prévu a été livré._',
   'Signals': 'Signaux',
+  '- Merged without passing acceptance tests: {list}': '- Fusionné sans recette réussie : {list}',
   '- Average cycle time: {value}': '- Temps de cycle moyen : {value}',
   'not measured': 'non mesuré',
   '- Stories sent back from review: {count}': '- Stories renvoyées depuis la revue : {count}',
@@ -49,6 +50,8 @@ const fr = {
   '{value} h': '{value} h',
   '{value} days': '{value} jours',
   'Review approved · ready to merge': 'Revue approuvée · prête à fusionner',
+  'Acceptance tests passed · ready for production': 'Recette réussie · prête pour la prod',
+  'Acceptance tests could not be verified · needs you': 'Recette non vérifiable · à vous',
   'Review: still changes after {round} rounds · needs you': 'Revue : encore des corrections après {round} tours · à vous',
 };
 export function translator(language) {

@@ -332,6 +332,7 @@ export class MobileGateway {
           if (method === 'GET' && route === '/mobile/api/scrum') return json(response, 200, this.scrum.state());
           if (method === 'GET' && route === '/mobile/api/scrum/daily') return json(response, 200, this.scrum.daily());
           if (method === 'POST' && route === '/mobile/api/scrum/move') return json(response, 200, await this.scrum.move(data.id, data.status));
+          if (method === 'POST' && route === '/mobile/api/scrum/qa') return json(response, 201, await this.scrum.qa.start(data.id));
           if (method === 'POST' && route === '/mobile/api/scrum/review') return json(response, 201, await this.scrum.reviews.start(data.id));
           if (method === 'POST' && route === '/mobile/api/scrum/start') {
             if (!inventory().some(item => item.id === data.agent && item.available)) fail('Choose an installed agent.');

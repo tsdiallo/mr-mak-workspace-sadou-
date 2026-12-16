@@ -10,21 +10,30 @@ import './scrum.css'
 
 type Status = 'backlog' | 'todo' | 'doing' | 'review' | 'done'
 type Chat = { id: string; name?: string; agent?: string; status?: string; activity?: string | null; attention?: boolean; missing?: boolean }
-type Story = { id: string; title: string; description: string; acceptance: string[]; points: number | null; sprintId: string | null; status: Status; chatId: string | null; brief: string | null; chat: Chat | null; review?: Review; cwd?: string | null; branch?: string; updatedAt: string }
+type Story = { id: string; title: string; description: string; acceptance: string[]; points: number | null; sprintId: string | null; status: Status; chatId: string | null; brief: string | null; chat: Chat | null; review?: Review; qa?: Qa; cwd?: string | null; branch?: string; testCommand?: string | null; updatedAt: string }
 type Sprint = { id: string; name: string; goal: string; start: string | null; end: string | null; status: 'planned' | 'active' | 'closed'; retro?: string; velocity?: number }
 type Review = { round: number; status: 'reviewing' | 'changes' | 'approved' | 'escalated' | 'error'; chatId?: string; agent?: string; mode?: 'branch' | 'worktree'; branch?: string | null; base?: string; error?: string | null; summary?: string; forced?: boolean; sent?: boolean
   criteria?: { criterion: string; met: boolean; evidence: string }[]; findings?: { severity: 'blocker' | 'major' | 'minor'; file: string; line: number | null; message: string }[]; outOfScope?: string[]; files?: { diff: string; brief: string; verdict: string }; history?: { round: number; verdict: string }[] }
-type Board = { sprints: Sprint[]; stories: Story[]; definitionOfDone: string[]; activeSprintId: string | null; settings?: { dailyTime: string | null; autoReview?: boolean; baseBranch?: string; reviewer?: 'auto' | 'claude' | 'codex' }; root?: string }
+type Qa = { round: number; status: 'testing' | 'verifying' | 'passed' | 'failed' | 'error'; chatId?: string; agent?: string; branch?: string; command?: string | null; error?: string; reasons?: string[]; outside?: string[]; testFiles?: string[]
+  report?: { verdict: string; summary: string; criteria: { criterion: string; tests: string[]; passed: boolean }[]; tools: string[]; notes: string }; run?: { command: string; commit: string; exitCode: number; timedOut: boolean; durationMs: number; tail: string }; files?: { brief: string; report: string; run: string } }
+type Board = { sprints: Sprint[]; stories: Story[]; definitionOfDone: string[]; activeSprintId: string | null; settings?: { dailyTime: string | null; autoReview?: boolean; baseBranch?: string; reviewer?: 'auto' | 'claude' | 'codex'; qaAuto?: boolean; requireGate?: boolean; testCommand?: string | null; prodBranch?: string; tester?: 'auto' | 'claude' | 'codex' }; root?: string }
 type Approval = { id: string; at: string; source: 'desktop' | 'phone'; device: string | null; chat: string; chatId: string; question: string; detail: string; answer: string }
-type Draft = { id?: string; title: string; description: string; acceptance: string; points: string; sprintId: string; cwd: string }
+type Draft = { id?: string; title: string; description: string; acceptance: string; points: string; sprintId: string; cwd: string; testCommand: string }
 
 const columns: { id: Status; label: string }[] = [
   { id: 'backlog', label: 'Backlog' }, { id: 'todo', label: 'To do' }, { id: 'doing', label: 'In progress' }, { id: 'review', label: 'Review' }, { id: 'done', label: 'Done' },
 ]
+function qaLabel(qa: Qa) {
+  if (qa.status === 'testing') return t('Tests running · round {round}', { round: qa.round })
+  if (qa.status === 'verifying') return t('Mr. Mak runs the tests…')
+  if (qa.status === 'passed') return t('Tests passed · ready for production')
+  if (qa.status === 'failed') return t('Tests failed · round {round}', { round: qa.round })
+  return t('Tests need you')
+}
 function reviewLabel(review: Review) {
   if (review.status === 'reviewing') return t('Review running · round {round}', { round: review.round })
   if (review.status === 'changes') return t('Changes requested · round {round}', { round: review.round })
-  if (review.status === 'approved') return t('Approved · ready to merge')
+  if (review.status === 'approved') return t('Code review approved')
   if (review.status === 'escalated') return t('Needs you after {round} rounds', { round: review.round })
   return t('Review failed')
 }
@@ -46,6 +55,7 @@ export default function ScrumPanel({ onClose }: { onClose: () => void }) {
   const [dragging, setDragging] = useState('')
   const [error, setError] = useState('')
   const [verdict, setVerdict] = useState<Story | null>(null)
+  const [tests, setTests] = useState<Story | null>(null)
   const [projects, setProjects] = useState<{ path: string; name: string }[]>([])
   useEffect(() => { if (draft && !projects.length) void api<{ path: string; name: string }[]>('/scrum/projects').then(setProjects).catch(() => {}) }, [draft, projects.length])
   const [approvals, setApprovals] = useState<Approval[] | null>(null)
@@ -61,16 +71,16 @@ export default function ScrumPanel({ onClose }: { onClose: () => void }) {
   const sprint = board?.sprints.find(item => item.id === (sprintId || board.activeSprintId)) || null
   const shown = (status: Status) => (board?.stories || []).filter(story => status === 'backlog' ? !story.sprintId : story.sprintId === sprint?.id && story.status === status)
   const run = async (action: () => Promise<unknown>) => { setError(''); try { await action(); await refresh() } catch (error) { setError(message(error)) } }
-  const move = (story: Story, status: Status) => run(() => status === 'backlog'
+  const move = (story: Story, status: Status, force = false) => run(() => status === 'backlog'
     ? api('/scrum/stories', { id: story.id, sprintId: null })
-    : api('/scrum/stories', { id: story.id, sprintId: story.sprintId || sprint?.id || null, status }))
+    : status === 'done' ? api('/scrum/stories/move', { id: story.id, status, force }) : api('/scrum/stories', { id: story.id, sprintId: story.sprintId || sprint?.id || null, status }))
   const drop = (event: DragEvent, status: Status) => {
     event.preventDefault(); const story = board?.stories.find(item => item.id === event.dataTransfer.getData('text/story-id')); setDragging('')
     if (story && (status !== 'backlog' && !story.sprintId && !sprint ? setError(t('Create a sprint before planning stories.')) : true)) void move(story, status)
   }
   const saveStory = async (event: FormEvent) => {
     event.preventDefault(); if (!draft) return
-    await run(() => api('/scrum/stories', { id: draft.id, title: draft.title, description: draft.description, acceptance: draft.acceptance.split('\n').map(line => line.replace(/^\s*[-*]\s*(\[ ?\]\s*)?/, '').trim()).filter(Boolean), points: draft.points === '' ? null : Number(draft.points), sprintId: draft.sprintId || null, cwd: draft.cwd || null }))
+    await run(() => api('/scrum/stories', { id: draft.id, title: draft.title, description: draft.description, acceptance: draft.acceptance.split('\n').map(line => line.replace(/^\s*[-*]\s*(\[ ?\]\s*)?/, '').trim()).filter(Boolean), points: draft.points === '' ? null : Number(draft.points), sprintId: draft.sprintId || null, cwd: draft.cwd || null, testCommand: draft.testCommand || null }))
     setDraft(null)
   }
   const saveSprint = async (event: FormEvent) => {
@@ -98,7 +108,7 @@ export default function ScrumPanel({ onClose }: { onClose: () => void }) {
     <label className="scrum-agent" title={t('Agent for new story chats')}><span>{t('Agent')}</span><select aria-label="Agent for story chats" value={agent} onChange={event => setAgent(event.target.value as 'claude' | 'codex')}><option value="claude">Claude</option><option value="codex">Codex</option></select></label>
     <button className="desk-secondary" onClick={() => void run(async () => setApprovals(await api<Approval[]>('/approvals?limit=200')))} title={t('Answers given to agents from the computer or the phone')}>{t('Approvals')}</button>
     <button className="desk-secondary" onClick={() => void writeDaily()} title={t("Write today's daily in scrum/daily")}>{t('Daily')}</button>
-    <button className="desk-secondary" onClick={() => setDraft({ title: '', description: '', acceptance: '', points: '', sprintId: '', cwd: '' })}><Icon name="plus" size={14} /> {t('Story')}</button>
+    <button className="desk-secondary" onClick={() => setDraft({ title: '', description: '', acceptance: '', points: '', sprintId: '', cwd: '', testCommand: '' })}><Icon name="plus" size={14} /> {t('Story')}</button>
     <button className="desk-icon" onClick={() => void refresh()} title={t('Refresh board')} aria-label="Refresh board"><Icon name="refresh" size={15} /></button>
     <button className="desk-icon" onClick={onClose} aria-label="Close Scrum"><Icon name="close" size={17} /></button>
   </div></header>
@@ -123,15 +133,17 @@ export default function ScrumPanel({ onClose }: { onClose: () => void }) {
       <h3>{t(column.label)}<span>{shown(column.id).length}</span></h3>
       {shown(column.id).map(story => { const badge = chatBadge(story.chat); const index = columns.findIndex(item => item.id === story.status)
         return <article key={story.id} className="scrum-card" draggable onDragStart={event => { event.dataTransfer.setData('text/story-id', story.id); setDragging(story.id) }} onDragEnd={() => setDragging('')}>
-          <div className="scrum-card-title"><button className="scrum-title" onClick={() => setDraft({ id: story.id, title: story.title, description: story.description, acceptance: story.acceptance.join('\n'), points: story.points == null ? '' : String(story.points), sprintId: story.sprintId || '', cwd: story.cwd || '' })}>{story.title}</button>{story.points != null && <span className="scrum-points" title={t('Story points')}>{story.points}</span>}</div>
+          <div className="scrum-card-title"><button className="scrum-title" onClick={() => setDraft({ id: story.id, title: story.title, description: story.description, acceptance: story.acceptance.join('\n'), points: story.points == null ? '' : String(story.points), sprintId: story.sprintId || '', cwd: story.cwd || '', testCommand: story.testCommand || '' })}>{story.title}</button>{story.points != null && <span className="scrum-points" title={t('Story points')}>{story.points}</span>}</div>
           {story.acceptance.length > 0 && <small className="scrum-meta">{t(story.acceptance.length === 1 ? '1 acceptance criterion' : '{count} acceptance criteria', { count: story.acceptance.length })}</small>}
           {badge && <span className={`scrum-chat ${badge.tone}`}>{badge.text}</span>}
           {story.review && <button className={`scrum-review ${story.review.status}`} onClick={() => setVerdict(story)} title={t('Show the review')}>{reviewLabel(story.review)}</button>}
+          {story.qa && <button className={`scrum-review qa-${story.qa.status}`} onClick={() => setTests(story)} title={t('Show the acceptance tests')}>{qaLabel(story.qa)}</button>}
           <div className="scrum-card-actions">
             {index > 0 && <button aria-label={`Move ${story.title} back`} title={t('Move back')} onClick={() => void move(story, columns[index - 1].id)}>←</button>}
             {story.chatId && !story.chat?.missing ? <button onClick={() => openChat(story)}>{t('Open chat')}</button> : story.status !== 'done' && <button onClick={() => void start(story)} title={t('Open a chat that works on this story')}>{t('Start with {agent}', { agent: agent === 'claude' ? 'Claude' : 'Codex' })}</button>}
             {story.status === 'review' && (!story.review || ['error', 'escalated'].includes(story.review.status)) && <button onClick={() => void run(() => api('/scrum/review', { id: story.id }))} title={t('An independent agent reviews the branch against the acceptance criteria')}>{t('Review')}</button>}
-            {story.review?.status === 'approved' && story.status === 'review' && <button className="scrum-merge" onClick={() => void move(story, 'done')} title={t('After you merged the branch')}>{t('Merged')}</button>}
+            {story.review?.status === 'approved' && story.status === 'review' && (!story.qa || ['failed', 'error'].includes(story.qa.status)) && <button onClick={() => void run(() => api('/scrum/qa', { id: story.id }))} title={t('A tester proves each acceptance criterion with tests; Mr. Mak runs them')}>{t('Run acceptance tests')}</button>}
+            {story.review?.status === 'approved' && story.qa?.status === 'passed' && story.status === 'review' && <button className="scrum-merge" onClick={() => void move(story, 'done')} title={t('After you merged the branch into {branch}', { branch: board?.settings?.prodBranch || 'main' })}>{t('Merged')}</button>}
             {index < columns.length - 1 && <button aria-label={`Move ${story.title} forward`} title={t('Move forward')} onClick={() => void (story.status === 'backlog' && !sprint ? setError(t('Create a sprint before planning stories.')) : move(story, columns[index + 1].id))}>→</button>}
           </div>
         </article> })}
@@ -145,6 +157,12 @@ export default function ScrumPanel({ onClose }: { onClose: () => void }) {
       <label className="scrum-daily-time"><input type="checkbox" checked={board?.settings?.autoReview !== false} onChange={event => void run(() => api('/scrum/settings', { autoReview: event.target.checked }))} /> {t('Review automatically when a story reaches Review, against the branch')}
         <input aria-label={t('Base branch')} className="scrum-base" defaultValue={board?.settings?.baseBranch || 'main'} onBlur={event => { if (event.target.value && event.target.value !== board?.settings?.baseBranch) void run(() => api('/scrum/settings', { baseBranch: event.target.value })) }} />
         <small>{t('After 3 rounds of changes the story comes back to you. Merging stays your decision.')}</small></label>
+      <label className="scrum-daily-time"><input type="checkbox" checked={board?.settings?.qaAuto !== false} onChange={event => void run(() => api('/scrum/settings', { qaAuto: event.target.checked }))} /> {t('Run acceptance tests after an approved review')}
+        <select aria-label={t('Tester')} value={board?.settings?.tester || 'auto'} onChange={event => void run(() => api('/scrum/settings', { tester: event.target.value }))}><option value="auto">{t('Tester: automatic')}</option><option value="claude">{t('Tester: Claude')}</option><option value="codex">{t('Tester: Codex')}</option></select>
+        <small>{t('Test command Mr. Mak runs itself on a clean copy of the branch:')}</small>
+        <input aria-label={t('Test command')} className="scrum-command" defaultValue={board?.settings?.testCommand || ''} placeholder="npm ci && npm test" onBlur={event => { if (event.target.value !== (board?.settings?.testCommand || '')) void run(() => api('/scrum/settings', { testCommand: event.target.value })) }} /></label>
+      <label className="scrum-daily-time"><input type="checkbox" checked={board?.settings?.requireGate !== false} onChange={event => void run(() => api('/scrum/settings', { requireGate: event.target.checked }))} /> {t('Production gate: Merged needs an approved review and passing tests. Production branch')}
+        <input aria-label={t('Production branch')} className="scrum-base" defaultValue={board?.settings?.prodBranch || 'main'} onBlur={event => { if (event.target.value && event.target.value !== board?.settings?.prodBranch) void run(() => api('/scrum/settings', { prodBranch: event.target.value })) }} /></label>
       <label className="scrum-daily-time">{t('Reviewer')} <select aria-label={t('Reviewer')} value={board?.settings?.reviewer || 'auto'} onChange={event => void run(() => api('/scrum/settings', { reviewer: event.target.value }))}><option value="auto">{t('Automatic: the other agent, else Claude')}</option><option value="claude">Claude</option><option value="codex">Codex</option></select>
         <small>{t('The reviewer always works in a fresh chat: it reads the story, the criteria and the diff, never the developer’s conversation.')}</small></label>
     </details>
@@ -154,6 +172,7 @@ export default function ScrumPanel({ onClose }: { onClose: () => void }) {
       <label>{t('Description')}<textarea rows={3} value={draft.description} onChange={event => setDraft({ ...draft, description: event.target.value })} /></label>
       <label>{t('Acceptance criteria · one per line')}<textarea rows={4} value={draft.acceptance} onChange={event => setDraft({ ...draft, acceptance: event.target.value })} /></label>
       <div className="scrum-row scrum-row-3"><label>{t('Points')}<select value={draft.points} onChange={event => setDraft({ ...draft, points: event.target.value })}><option value="">–</option>{[0, 1, 2, 3, 5, 8, 13, 21].map(value => <option key={value} value={value}>{value}</option>)}</select></label>
+        <label>{t('Test command for this story')}<input value={draft.testCommand} onChange={event => setDraft({ ...draft, testCommand: event.target.value })} placeholder={board?.settings?.testCommand || 'npm ci && npm test'} /></label>
         <label>{t('Project folder')}<select value={draft.cwd} onChange={event => setDraft({ ...draft, cwd: event.target.value })}><option value="">{t('This workspace')}</option>{draft.cwd && !projects.some(item => item.path === draft.cwd) && <option value={draft.cwd}>{draft.cwd}</option>}{projects.filter(item => item.path !== board?.root).map(item => <option key={item.path} value={item.path}>{item.name} · {item.path}</option>)}</select></label>
         <label>{t('Sprint')}<select value={draft.sprintId} onChange={event => setDraft({ ...draft, sprintId: event.target.value })}><option value="">{t('Backlog')}</option>{board?.sprints.filter(item => item.status !== 'closed').map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</select></label></div>
       <footer>{draft.id && <button type="button" className="scrum-delete" onClick={() => { const id = draft.id; setDraft(null); void run(() => api('/scrum/stories/remove', { id })) }}>{t('Delete')}</button>}<span /><button type="button" className="desk-secondary" onClick={() => setDraft(null)}>{t('Cancel')}</button><button className="desk-primary">{t('Save')}</button></footer>
@@ -170,6 +189,19 @@ export default function ScrumPanel({ onClose }: { onClose: () => void }) {
       {!!verdict.review.history?.length && <p className="scrum-history">{t('Rounds')}: {verdict.review.history.map(item => `${item.round} · ${item.verdict === 'approve' ? t('approved') : t('changes')}`).join(' → ')}</p>}
     </div><footer>{verdict.review.files && <button type="button" className="desk-secondary" onClick={() => api<Preview>(`/preview?path=${encodeURIComponent(full(verdict.review!.files!.diff))}`).then(preview => { setPreview(preview); setVerdict(null); onClose() }).catch(error => setError(message(error)))}>{t('Open diff')}</button>}
       {verdict.review.chatId && <button type="button" className="desk-secondary" onClick={() => { selectChat(verdict.review!.chatId!); windowAction('chats') }}>{t('Open reviewer chat')}</button>}<span /><button type="button" className="desk-primary" onClick={() => setVerdict(null)}>{t('Close')}</button></footer></div></div>}
+    {tests?.qa && <div className="scrum-modal" role="dialog" aria-label={t('Acceptance tests')}><div className="scrum-daily"><div className="scrum-daily-body">
+      <h1>{tests.title}</h1>
+      <p><span className={`scrum-review qa-${tests.qa.status}`}>{qaLabel(tests.qa)}</span> {tests.qa.agent && t('by {agent}', { agent: tests.qa.agent === 'codex' ? 'Codex' : 'Claude' })} · {tests.qa.branch}</p>
+      {tests.qa.error && <p className="desk-error-inline">{tests.qa.error}</p>}
+      {!!tests.qa.reasons?.length && <ul className="scrum-reasons">{tests.qa.reasons.map(item => <li key={item}>{item}</li>)}</ul>}
+      {tests.qa.report?.summary && <p>{tests.qa.report.summary}</p>}
+      {!!tests.qa.report?.criteria.length && <><h2>{t('Acceptance criteria')}</h2><ul className="scrum-criteria">{tests.qa.report.criteria.map(item => <li key={item.criterion} className={item.passed && item.tests.length ? 'met' : 'unmet'}><strong>{item.passed && item.tests.length ? '✓' : '✗'} {item.criterion}</strong>{item.tests.map(test => <small key={test}>{test}</small>)}{!item.tests.length && <small>{t('No test')}</small>}</li>)}</ul></>}
+      {tests.qa.run && <><h2>{t('Run by Mr. Mak')}</h2><p><code>{tests.qa.run.command}</code> · {t('exit {code}', { code: tests.qa.run.exitCode })}{tests.qa.run.timedOut ? ` · ${t('timed out')}` : ''} · {Math.round(tests.qa.run.durationMs / 1000)} s · {tests.qa.run.commit.slice(0, 8)}</p><pre className="scrum-log">{tests.qa.run.tail}</pre></>}
+      {!!tests.qa.testFiles?.length && <p className="scrum-history">{t('Test files')}: {tests.qa.testFiles.join(', ')}</p>}
+      {!!tests.qa.report?.tools.length && <p className="scrum-history">{t('Tools')}: {tests.qa.report.tools.join(', ')}</p>}
+      {tests.qa.report?.notes && <p className="scrum-history">{tests.qa.report.notes}</p>}
+    </div><footer>{tests.qa.chatId && <button type="button" className="desk-secondary" onClick={() => { selectChat(tests.qa!.chatId!); windowAction('chats') }}>{t('Open tester chat')}</button>}
+      {tests.status === 'review' && tests.qa.status !== 'passed' && <button type="button" className="desk-secondary" onClick={() => { if (window.confirm(t('Mark as merged without passing acceptance tests? This is recorded on the story.'))) { const story = tests; setTests(null); void move(story, 'done', true) } }}>{t('Merge anyway')}</button>}<span /><button type="button" className="desk-primary" onClick={() => setTests(null)}>{t('Close')}</button></footer></div></div>}
     {approvals && <div className="scrum-modal" role="dialog" aria-label={t('Approvals')}><div className="scrum-daily"><div className="scrum-daily-body"><h1>{t('Approvals')}</h1>
       {approvals.length ? <table className="scrum-approvals"><thead><tr><th>{t('When')}</th><th>{t('From')}</th><th>{t('Chat')}</th><th>{t('Question')}</th><th>{t('Answer given')}</th></tr></thead><tbody>{approvals.map(item => <tr key={item.id}>
         <td>{new Date(item.at).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}</td><td>{item.source === 'phone' ? `📱 ${item.device || t('Phone')}` : `💻 ${t('Computer')}`}</td>

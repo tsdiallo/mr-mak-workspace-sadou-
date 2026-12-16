@@ -10,6 +10,7 @@ Everything is a plain file, so people and agents read the same state.
 | `scrum/daily/<date>.md` | One daily summary per day |
 | `scrum/retro/<date>-<sprint>.md` | The retro written when a sprint closes |
 | `scrum/reviews/<story>/round-<n>.{diff,md,json}` | The diff, brief and verdict of each review round |
+| `scrum/qa/<story>/round-<n>.{md,json,log}` | The tester's brief and report, and the log of Mr. Mak's own test run |
 
 ## Flow
 
@@ -74,10 +75,34 @@ choice also sets the language of the daily, the retro and phone notifications.
    "changes". Changes send the story back to In progress and paste the
    findings into the developer chat; its next finished turn starts the next
    round. After 3 rounds of changes the story waits for the person.
-4. An approved story stays in Review with "Approved · ready to merge". The
-   person merges (or lets a connector merge the MR) and presses **Merged**,
-   which moves it to Done. Reviewers may comment on a GitHub or GitLab merge
+4. An approved review starts the acceptance tests (below). The story stays in
+   Review until they pass. Reviewers may comment on a GitHub or GitLab merge
    request through a connector, never approve or merge it.
 
 Turn automatic reviews off at the bottom of the board to start them by hand
 with **Review** on a card.
+
+## Acceptance tests and the production gate
+
+1. After an approved review, a tester chat (the other agent by default, else
+   Claude) follows the `qa-testing` skill: one or more tests per acceptance
+   criterion, test files only, committed on the story branch, and a JSON report
+   mapping each criterion to its tests. It may use Playwright, a browser or API
+   connectors for end-to-end checks.
+2. Mr. Mak then checks the round itself:
+   - the report covers every criterion with a passing test;
+   - the tester changed test files only (`git diff` since the round started);
+   - the **test command** (bottom of the board, or per story, for example
+     `npm ci && npm test`) passes on a throwaway Git worktree of the branch,
+     never in the developer's folder. Output goes to `round-<n>.log`.
+3. A pass shows "Tests passed · ready for production". A fail sends the story
+   back to its developer chat with the reasons and the log; the review and the
+   tests run again on the next finished turn. Without a test command the round
+   cannot be verified and waits for the person.
+4. **Production gate**: with the gate on, **Merged** appears only when the
+   review is approved and the tests passed; the API refuses Done otherwise. The
+   person merges into the production branch (`main` by default) and presses
+   Merged. "Merge anyway" records `forcedMerge` on the story and in the retro.
+
+The test command runs as typed, in a shell, on the person's computer: set it
+like any script you would run yourself.

@@ -45,10 +45,10 @@ export class Scrum {
   }
   async init() {
     const saved = await readJson(this.file, null);
-    this.board = { version: 1, sprints: [], stories: [], definitionOfDone: DEFAULT_DONE, settings: { dailyTime: '09:00', autoReview: true, baseBranch: 'main' }, lastDaily: null, ...(saved || {}) };
-    this.board.settings = { dailyTime: '09:00', autoReview: true, baseBranch: 'main', ...this.board.settings };
+    this.board = { version: 1, sprints: [], stories: [], definitionOfDone: DEFAULT_DONE, settings: { dailyTime: '09:00', autoReview: true, baseBranch: 'main', qaAuto: true, requireGate: true, testCommand: null, prodBranch: 'main' }, lastDaily: null, ...(saved || {}) };
+    this.board.settings = { dailyTime: '09:00', autoReview: true, baseBranch: 'main', qaAuto: true, requireGate: true, testCommand: null, prodBranch: 'main', ...this.board.settings };
     // A finished turn in a story's chat hands the story to review.
-    this.sessions.on?.('session', session => { void this.finished(session).catch(() => {}); void this.reviews?.finished(session).catch(() => {}); });
+    this.sessions.on?.('session', session => { void this.finished(session).catch(() => {}); void this.reviews?.finished(session).catch(() => {}); void this.qa?.finished(session).catch(() => {}); });
     // The daily writes itself once a day at the chosen time, while the app runs.
     this.timer = setInterval(() => { void this.tick().catch(() => {}); }, 60000); this.timer.unref?.();
     return this;
@@ -81,8 +81,12 @@ export class Scrum {
     if (sprintId && !this.board.sprints.some(sprint => sprint.id === sprintId)) fail('Sprint not found.', 404);
     let status = data.status == null ? existing?.status || (sprintId ? 'todo' : 'backlog') : data.status;
     if (!STATUSES.includes(status)) fail('Unknown status.');
+    // Production gate: agent work reaches Done only with an approved review and passing acceptance tests.
+    if (status === 'done' && existing && existing.status !== 'done' && existing.chatId && this.board.settings.requireGate !== false && data.force !== true
+      && !(existing.review?.status === 'approved' && existing.qa?.status === 'passed')) fail('Merging needs an approved review and passing acceptance tests.', 409);
     // A story in a sprint is never in the backlog column; one outside a sprint always is.
     if (!sprintId) status = 'backlog'; else if (status === 'backlog') status = 'todo';
+    const testCommand = data.testCommand === undefined ? existing?.testCommand ?? null : text(data.testCommand, 500, 'Test command') || null;
     const cwd = data.cwd === undefined ? existing?.cwd ?? null : data.cwd || null;
     if (cwd !== null && (typeof cwd !== 'string' || !path.isAbsolute(cwd) || cwd.length > 500)) fail('Choose a project folder.');
     const points = data.points === undefined ? existing?.points ?? null : data.points === null || data.points === '' ? null : Number(data.points);
@@ -92,9 +96,11 @@ export class Scrum {
       title,
       description: data.description === undefined ? existing?.description || '' : text(data.description, 4000, 'Description'),
       acceptance: data.acceptance === undefined ? existing?.acceptance || [] : list(data.acceptance, 'Acceptance criteria'),
-      points, sprintId, status, cwd, updatedAt: at,
+      points, sprintId, status, cwd, testCommand, updatedAt: at,
     };
     story.doneAt = status === 'done' ? existing?.doneAt || at : null;
+    // A merge that skipped the gate stays visible on the story and in the retro.
+    if (status === 'done' && data.force === true && existing?.status !== 'done' && !(existing?.review?.status === 'approved' && existing?.qa?.status === 'passed')) story.forcedMerge = at;
     if (status === 'doing' && !story.startedAt) story.startedAt = at;
     // A story sent back from review counts as rework in the retro.
     if (existing?.status === 'review' && ['todo', 'doing'].includes(status)) story.reworks = (existing.reworks || 0) + 1;
@@ -102,7 +108,7 @@ export class Scrum {
     await this.save();
     return this.state().stories.find(item => item.id === story.id);
   }
-  async move(id, status) { return this.saveStory({ id, status }); }
+  async move(id, status, { force = false } = {}) { return this.saveStory({ id, status, force }); }
   async removeStory(id) {
     this.story(id);
     this.board.stories = this.board.stories.filter(item => item.id !== id);
@@ -142,6 +148,14 @@ export class Scrum {
       this.board.settings.dailyTime = data.dailyTime;
     }
     if (data.autoReview !== undefined) this.board.settings.autoReview = data.autoReview === true;
+    if (data.qaAuto !== undefined) this.board.settings.qaAuto = data.qaAuto === true;
+    if (data.requireGate !== undefined) this.board.settings.requireGate = data.requireGate === true;
+    if (data.testCommand !== undefined) this.board.settings.testCommand = text(data.testCommand, 500, 'Test command') || null;
+    if (data.tester !== undefined) { if (!['auto', 'claude', 'codex'].includes(data.tester)) fail('Choose auto, claude or codex as tester.'); this.board.settings.tester = data.tester; }
+    if (data.prodBranch !== undefined) {
+      if (typeof data.prodBranch !== 'string' || !/^[A-Za-z0-9._/-]{1,100}$/.test(data.prodBranch) || data.prodBranch.startsWith('-')) fail('The production branch uses letters, digits, . _ / and -.');
+      this.board.settings.prodBranch = data.prodBranch;
+    }
     if (data.reviewer !== undefined) { if (!['auto', 'claude', 'codex'].includes(data.reviewer)) fail('Choose auto, claude or codex as reviewer.'); this.board.settings.reviewer = data.reviewer; }
     if (data.baseBranch !== undefined) {
       if (typeof data.baseBranch !== 'string' || !/^[A-Za-z0-9._/-]{1,100}$/.test(data.baseBranch) || data.baseBranch.startsWith('-')) fail('The base branch uses letters, digits, . _ / and -.');
@@ -249,6 +263,7 @@ export class Scrum {
       `## ${T('Signals')}`, '',
       T('- Average cycle time: {value}', { value: cycle == null ? T('not measured') : hours(cycle) }),
       `${T('- Stories sent back from review: {count}', { count: reworked.length })}${reworked.length ? ` (${reworked.map(item => item.title).join(', ')})` : ''}`,
+      ...(done.some(item => item.forcedMerge) ? [T('- Merged without passing acceptance tests: {list}', { list: done.filter(item => item.forcedMerge).map(item => item.title).join(', ') })] : []),
       `${T('- Velocity: {points} points', { points: points.done })}${history.length ? T(' · previous sprints: {list}', { list: history.map(item => `${item.name} ${item.velocity}`).join(', ') }) : ''}`, '',
       `## ${T('What went well')}`, '', '- ', '',
       `## ${T('What to improve')}`, '', '- ', '',
