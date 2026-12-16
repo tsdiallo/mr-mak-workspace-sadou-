@@ -94,6 +94,7 @@ export class QA {
     const tester = agent || (['claude', 'codex'].includes(chosen) && this.available(chosen) ? chosen : [otherAgent(author || 'claude'), 'claude', author].find(item => ['claude', 'codex'].includes(item) && this.available(item)) || 'claude');
     const session = await this.sessions.create({ agent: tester, name: `Tests · ${story.title}`.slice(0, 60), bypass: false, cwd: project, readDir: elsewhere ? this.repo : undefined,
       initialPrompt: `Write and run the acceptance tests described in \`${shown(files.brief)}\`. Follow the qa-testing skill, change test files only, commit them on the story branch, write the report, then reply with one line.` });
+    story.chats = [...(story.chats || []), { id: session.id, role: 'tester', agent: tester, round }].slice(-30);
     story.qa = { round, status: 'testing', chatId: session.id, agent: tester, branch, head, command: command || null, files, startedTurns: session.completionVersion || 0, startedAt: this.scrum.now().toISOString(), history: story.qa?.history || [] };
     await this.scrum.save();
     return { story: this.scrum.state().stories.find(item => item.id === id), session };

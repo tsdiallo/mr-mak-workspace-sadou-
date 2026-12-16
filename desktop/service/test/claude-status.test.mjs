@@ -30,7 +30,7 @@ async function report(file, value) {
   await done;
 }
 
-test('the status line reporter saves the model and effort, and nothing private', async () => {
+test('the status line reporter saves the model, effort and usage for FinOps, and no path', async () => {
   const state = await temp('claude-status-');
   const folder = statusFolder(state);
   await mkdir(folder, { recursive: true });
@@ -40,7 +40,9 @@ test('the status line reporter saves the model and effort, and nothing private',
   assert.equal(chat.model.displayName, 'Opus 5.5');
   assert.equal(chat.effort, 'high');
   const saved = await readFile(path.join(folder, 'chat.json'), 'utf8');
-  assert.doesNotMatch(saved, /secret|private|rate|cost/);
+  assert.doesNotMatch(saved, /secret|private|transcript|cwd/);
+  assert.deepEqual(chat.usage, { costUsd: 1.2345, durationMs: null, apiDurationMs: null, linesAdded: null, linesRemoved: null, inputTokens: 15500, outputTokens: 1200,
+    rateLimits: { fiveHour: { usedPercent: 23.5, resetsAt: JSON.parse(saved).usage.rateLimits.fiveHour.resetsAt }, sevenDay: { usedPercent: 41.2, resetsAt: JSON.parse(saved).usage.rateLimits.fiveHour.resetsAt + 86400 } } });
 });
 
 test('the status line command survives Git Bash, PowerShell and paths with spaces', () => {

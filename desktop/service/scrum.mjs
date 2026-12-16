@@ -188,6 +188,7 @@ export class Scrum {
       agent, effort, bypass: bypass === true, name: story.title.slice(0, 60), cwd: story.cwd || undefined, readDir: elsewhere ? this.repo : undefined,
       initialPrompt: `Work on the user story in \`${brief}\`. Read it first, meet its acceptance criteria and Definition of Done, then reply with the summary it asks for.`,
     });
+    story.chats = [...(story.chats || []), { id: session.id, role: 'developer', agent }].slice(-30);
     Object.assign(story, { branch: story.branch || branchFor(story), base: story.base || this.board.settings.baseBranch || 'main', chatId: session.id, brief: file, status: story.sprintId ? 'doing' : 'backlog', startedAt: story.startedAt || this.now().toISOString(), startedTurns: session.completionVersion || 0, updatedAt: this.now().toISOString() });
     await this.save();
     return { story: this.state().stories.find(item => item.id === id), session };
@@ -228,6 +229,7 @@ export class Scrum {
       ...section('In progress', doing, 'Nothing in progress.'),
       ...section('Ready for review', review, 'Nothing waiting for review.'),
       ...section('Blocked · waiting for you', blocked, 'No chat is waiting for you.'),
+      ...(this.finops?.planLine(T) ? [`## ${T('Plan usage')}`, '', this.finops.planLine(T), ''] : []),
       ...(approvals ? [`## ${T('Approvals in the last 24 hours')}`, '', approvals.total ? T('{total} answered · {phone} from the phone · {refused} refused or cancelled', approvals) : T('_No question answered through Mr. Mak._'), ''] : []),
     ].join('\n');
     return { date: local(now), markdown, counts: { done: done.length, doing: doing.length, review: review.length, blocked: blocked.length }, points: { total: points, done: burned }, approvals };
@@ -284,6 +286,7 @@ export class Scrum {
     const clock = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
     if (clock < time) return null;
     this.board.lastDaily = today;
+    await this.finops?.report({ fresh: true }).catch(() => null);
     const daily = await this.saveDaily();
     await this.save();
     const { done, doing, blocked } = daily.counts;

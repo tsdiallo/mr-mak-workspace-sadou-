@@ -30,8 +30,8 @@ const DEVICE_IDLE_TTL = 30 * 24 * 60 * 60 * 1000;
 const send = (ws, value) => { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(value)); };
 
 export class MobileGateway {
-  constructor({ repo, uiDir, stateDir, sessions, attachments, settings, changed, closeChat, scrum = null, approvals = null, gameMode = null, transport = new TailscaleTransport(), dictation = new MobileDictation(repo), chooseDictation, readAloud = new LocalReadAloud(repo), transcripts = new ConversationTranscripts(), sendPush }) {
-    Object.assign(this, { repo, uiDir, sessions, attachments, settings, changed, closeChat, transport, scrum, approvals, gameMode });
+  constructor({ repo, uiDir, stateDir, sessions, attachments, settings, changed, closeChat, scrum = null, finops = null, approvals = null, gameMode = null, transport = new TailscaleTransport(), dictation = new MobileDictation(repo), chooseDictation, readAloud = new LocalReadAloud(repo), transcripts = new ConversationTranscripts(), sendPush }) {
+    Object.assign(this, { repo, uiDir, sessions, attachments, settings, changed, closeChat, transport, scrum, finops, approvals, gameMode });
     this.file = path.join(stateDir, 'mobile-access.json');
     this.saves = Promise.resolve(); this.pending = new Map(); this.clients = new Set(); this.inflight = new Map(); this.uploads = new Map(); this.queues = new Map();
     this.transcripts = transcripts; this.conversationMedia = new ConversationMedia(); this.active = false; this.error = ''; this.origin = ''; this.rates = new Map();
@@ -324,6 +324,7 @@ export class MobileGateway {
           const id = randomUUID(); this.uploads.set(id, { ...image, deviceId: device.id, expires: Date.now() + 24 * 60 * 60 * 1000 });
           return json(response, 201, { id, name: image.name });
         }
+        if (method === 'GET' && route === '/mobile/api/finops') { if (!this.finops) fail('Not found', 404); const report = await this.finops.report(); return json(response, 200, { plans: report.plans, threshold: report.threshold, totals: report.totals, byAgent: report.byAgent, bySprint: report.bySprint }); }
         if (method === 'GET' && route === '/mobile/api/approvals') return json(response, 200, this.approvals ? this.approvals.list({ limit: 50 }) : []);
         if (route.startsWith('/mobile/api/scrum')) {
           // The board from the phone: read it, move stories, read the daily, start a story.

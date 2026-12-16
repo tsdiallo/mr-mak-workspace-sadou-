@@ -1,3 +1,4 @@
+@import '../desktop/finops.css';
 .mobile-scrum { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 16px 40px; display: grid; align-content: start; gap: 16px; }
 .mobile-scrum-sprint { padding: 16px; border-radius: 14px; background: var(--m-panel); border: 1px solid #26252e; display: grid; gap: 7px; }
 .mobile-scrum-sprint h2 { margin: 0; font-size: 17px; color: var(--m-text); }
@@ -50,3 +51,6 @@
 .mobile-verdict small { font-size: 12px; color: var(--m-muted); overflow-wrap: anywhere; }
 .mobile-scrum-card footer { flex-wrap: wrap; } .mobile-scrum-card footer .mobile-scrum-merge { flex-basis: 100%; }
 .mobile-scrum-review.qa-testing, .mobile-scrum-review.qa-verifying { color: #8fc7ff; background: #8fc7ff1c; } .mobile-scrum-review.qa-passed { color: #7fd39a; background: #7fd39a1c; } .mobile-scrum-review.qa-failed, .mobile-scrum-review.qa-error { color: #ff9f8a; background: #ff9f8a1c; }
+.mobile-plans .finops-plan-bar > div:first-child { font-size: 13px; color: var(--m-text); }
+.mobile-plans .finops-plan-bar small { font-size: 11px; color: var(--m-muted); }
+.mobile-plans .finops-meter { background: #2a2731; }

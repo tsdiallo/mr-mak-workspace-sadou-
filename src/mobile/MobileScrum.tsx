@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm'
 import { Icon } from '../desktop/Icons'
 import TerminalPrompt, { type PromptChoice, type TerminalPromptData } from '../components/TerminalPrompt'
 import { mobileApi, onMobileEvent, useMobile } from './client'
+import { PlanBar } from '../desktop/FinOpsPanel'
 import { t } from '../i18n'
 import './scrum.css'
 
@@ -30,6 +31,9 @@ export default function MobileScrum({ active, onOpenChat }: { active: boolean; o
   const [answering, setAnswering] = useState<{ chatId: string; prompt: TerminalPromptData | null; sending: boolean } | null>(null)
   const [history, setHistory] = useState<Approval[] | null>(null)
   const [verdict, setVerdict] = useState<Story | null>(null)
+  type Window = { usedPercent: number; resetsAt: number | null } | null
+  const [plans, setPlans] = useState<{ threshold: number; plans: { claude: { fiveHour: Window; sevenDay: Window }; codex: { primary: Window; secondary: Window } } } | null>(null)
+  useEffect(() => { if (active) void mobileApi<NonNullable<typeof plans>>('/finops').then(setPlans).catch(() => {}) }, [active])
   const openPrompt = (chatId: string) => void act(chatId, async () => {
     const { prompt } = await mobileApi<{ prompt: TerminalPromptData | null }>(`/sessions/${chatId}/prompt`)
     if (!prompt) throw new Error(t('No question is open in this chat any more.'))
@@ -60,6 +64,10 @@ export default function MobileScrum({ active, onOpenChat }: { active: boolean; o
       <div className="mobile-scrum-progress"><span style={{ width: `${total ? Math.round(done / total * 100) : 0}%` }} /></div>
 <div className="mobile-scrum-tools">      <button className="mobile-scrum-daily" onClick={() => void act('daily', async () => setDaily((await mobileApi<{ markdown: string }>('/scrum/daily')).markdown))}><Icon name="history" size={15} />{t('Daily')}</button><button className="mobile-scrum-daily" onClick={() => void act('approvals', async () => setHistory(await mobileApi<Approval[]>('/approvals')))}><Icon name="terminal" size={15} />{t('Approvals')}</button></div>
     </section> : <section className="mobile-scrum-sprint"><h2>{t('No active sprint')}</h2><p>{t('Plan and start a sprint in the Scrum panel on your computer.')}</p></section>}
+    {plans && (plans.plans.claude.fiveHour || plans.plans.claude.sevenDay || plans.plans.codex.primary || plans.plans.codex.secondary) && <section className="mobile-scrum-sprint mobile-plans"><h2>{t('Plan usage')}</h2>
+      {(plans.plans.claude.fiveHour || plans.plans.claude.sevenDay) && <><PlanBar label={`Claude · ${t('5-hour window')}`} window={plans.plans.claude.fiveHour} threshold={plans.threshold} /><PlanBar label={`Claude · ${t('7-day window')}`} window={plans.plans.claude.sevenDay} threshold={plans.threshold} /></>}
+      {(plans.plans.codex.primary || plans.plans.codex.secondary) && <><PlanBar label={`Codex · ${t('Short window')}`} window={plans.plans.codex.primary} threshold={plans.threshold} /><PlanBar label={`Codex · ${t('Weekly window')}`} window={plans.plans.codex.secondary} threshold={plans.threshold} /></>}
+    </section>}
     {error && <p className="mobile-error" role="alert">{error}</p>}
     {waiting.length > 0 && <p className="mobile-scrum-alert">{waiting.length === 1 ? t('1 story waits for your approval.') : t('{count} stories wait for your approval.', { count: waiting.length })}</p>}
     {sprint && order.map(status => { const items = stories.filter(item => item.status === status); return <section key={status} className="mobile-scrum-column" aria-label={t(labels[status])}>

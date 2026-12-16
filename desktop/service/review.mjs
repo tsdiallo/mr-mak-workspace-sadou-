@@ -107,6 +107,7 @@ export class Reviews {
     await writeFile(path.join(this.repo, files.brief), reviewBrief({ story, definitionOfDone: this.scrum.board.definitionOfDone, diff, files: { ...files, diff: shown(files.diff) }, verdictFile: shown(files.verdict), round }));
     const session = await this.sessions.create({ agent: reviewer, name: `Review · ${story.title}`.slice(0, 60), bypass: false, cwd: project, readDir: elsewhere ? this.repo : undefined,
       initialPrompt: `Review the merge request described in \`${shown(files.brief)}\`. Follow the mr-review skill and change no file. Write the verdict JSON to \`${shown(files.verdict)}\`, or if you cannot write there, end your reply with the verdict in a json code block.` });
+    story.chats = [...(story.chats || []), { id: session.id, role: 'reviewer', agent: reviewer, round }].slice(-30);
     story.review = { round, status: 'reviewing', chatId: session.id, agent: reviewer, mode: diff.mode, base, branch: diff.branch, files, startedTurns: session.completionVersion || 0, startedAt: this.scrum.now().toISOString(), history: story.review?.history || [] };
     if (story.status !== 'review') story.status = 'review';
     await this.scrum.save();
